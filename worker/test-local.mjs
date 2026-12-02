@@ -280,5 +280,30 @@ console.log('11) 模型交白卷時的保底');
 	check('填空題不空手', r3.code === 1 && String(r3.answer).length > 0, JSON.stringify(r3));
 }
 
+console.log('12) 判断题 / 无字母选项');
+{
+	// 判断题，选项只有「正确 / 错误」（无 A/B 前缀），模型回 B → 应输出「错误」文字
+	const env = makeEnv({
+		AI: { async run() { return { choices: [{ message: { content: '{"letters":["B"],"text":"","reason":"判断"}' } }] }; } }
+	});
+	const j1 = await (await post('/search', { title: '判断题一号：地球是平的', type: 'judgement', options: '正确\n错误' }, env)).json();
+	check('判斷題回文字（错误）', j1.code === 1 && j1.answer === '错误', JSON.stringify(j1));
+
+	// 判断题，选项带字母
+	const j2 = await (await post('/search', { title: '判断题二号：光年是时间单位', type: 'judgement', options: 'A. 正确\nB. 错误' }, env)).json();
+	check('帶字母的判斷題也回文字', j2.code === 1 && j2.answer === '错误', JSON.stringify(j2));
+
+	// 判断题完全没选项时，A/B 映射为 正确/错误
+	const j3 = await (await post('/search', { title: '判断题三号：无选项', type: 'judgement', options: '' }, env)).json();
+	check('無選項判斷題回正确/错误', j3.code === 1 && ['正确', '错误'].includes(j3.answer), JSON.stringify(j3));
+
+	// 多选题选项没有字母 → 回文字，避免 OCS 无法按字母选择
+	const envMulti = makeEnv({
+		AI: { async run() { return { choices: [{ message: { content: '{"letters":["A","C"],"text":"","reason":"多选"}' } }] }; } }
+	});
+	const m1 = await (await post('/search', { title: '多选题无字母选项', type: 'multiple', options: '甲\n乙\n丙\n丁' }, envMulti)).json();
+	check('無字母多選回文字串', m1.code === 1 && m1.answer === '甲#丙', JSON.stringify(m1));
+}
+
 console.log(`\n結果：${pass} 通過 / ${fail} 失敗`);
 process.exit(fail ? 1 : 0);

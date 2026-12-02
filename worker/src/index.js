@@ -105,7 +105,10 @@ function parseOptions(options) {
 		const m = line.match(/^([A-Za-z])\s*[.、．:：)）]\s*(.*)$/);
 		if (m) map[m[1].toUpperCase()] = m[2].trim();
 	}
-	return { lines, map };
+	// 选项没有字母前缀（如「正确 / 错误」）时按位置补 A/B/C…
+	const lettered = Object.keys(map).length > 0;
+	if (!lettered) lines.forEach((line, i) => (map[String.fromCharCode(65 + i)] = line.trim()));
+	return { lines, map, lettered };
 }
 
 function parseParams(request, url, rawBody) {
@@ -468,7 +471,7 @@ async function askForced(settings, q) {
 /* ----------------------------- 答案歸一化 ----------------------------- */
 
 function normalizeAnswer(parsed, { type, options }, answerFormat) {
-	const { map } = parseOptions(options);
+	const { map, lettered } = parseOptions(options);
 	let letters = Array.isArray(parsed.letters)
 		? parsed.letters.map((x) => String(x).trim().toUpperCase()).filter(Boolean)
 		: String(parsed.letters || '')
@@ -483,8 +486,21 @@ function normalizeAnswer(parsed, { type, options }, answerFormat) {
 		if (text) return text;
 		return letters.map((l) => map[l]).filter(Boolean).join('#');
 	}
+
+	// 判断题：页面常常没有 A/B 字母（只有「正确 / 错误」），回文字才能被 OCS 选中
+	if (type === 'judgement') {
+		const byLetters = letters.map((l) => map[l]).filter(Boolean).join('#');
+		if (byLetters) return byLetters;
+		if (text) return text;
+		const l = letters[0];
+		if (l === 'A') return '正确';
+		if (l === 'B') return '错误';
+		return '';
+	}
+
 	if (!letters.length) return text;
-	if (answerFormat === 'text') {
+	// 选项没有字母前缀时，回文字，避免 OCS 无法按字母匹配
+	if (answerFormat === 'text' || !lettered) {
 		const list = letters.map((l) => map[l]).filter(Boolean);
 		if (list.length) return list.join('#');
 	}

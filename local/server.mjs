@@ -133,7 +133,10 @@ function parseOptions(options) {
 		const m = line.match(/^([A-Za-z])\s*[.、．:：)）]\s*(.*)$/);
 		if (m) map[m[1].toUpperCase()] = m[2].trim();
 	}
-	return { lines, map };
+	// 选项没有字母前缀（例如「正确 / 错误」）时，按位置补上 A/B/C…
+	const lettered = Object.keys(map).length > 0;
+	if (!lettered) lines.forEach((line, i) => (map[String.fromCharCode(65 + i)] = line.trim()));
+	return { lines, map, lettered };
 }
 
 function optionTextList(options) {
@@ -182,7 +185,7 @@ function extractJson(text) {
 }
 
 function normalizeAnswer(parsed, q, format) {
-	const { map } = parseOptions(q.options);
+	const { map, lettered, lines } = parseOptions(q.options);
 	let letters = Array.isArray(parsed?.letters)
 		? parsed.letters.map((x) => String(x).trim().toUpperCase()).filter(Boolean)
 		: String(parsed?.letters || '')
@@ -192,9 +195,23 @@ function normalizeAnswer(parsed, q, format) {
 	letters = [...new Set(letters)].sort();
 	if (q.type !== 'multiple' && letters.length > 1) letters = letters.slice(0, 1);
 	const text = String(parsed?.text || '').trim();
+
 	if (q.type === 'completion') return text || letters.map((l) => map[l]).filter(Boolean).join('#');
+
+	// 判断题：页面往往没有 A/B 字母（只有「正确 / 错误」），回文字才能被 OCS 选中
+	if (q.type === 'judgement') {
+		const byLetters = letters.map((l) => map[l]).filter(Boolean).join('#');
+		if (byLetters) return byLetters;
+		if (text) return text;
+		const l = letters[0];
+		if (l === 'A') return '正确';
+		if (l === 'B') return '错误';
+		return '';
+	}
+
 	if (!letters.length) return text;
-	if (format === 'text') {
+	// 选项本身没有字母前缀时（地图站常见），回文字，避免 OCS 无法按字母匹配
+	if (format === 'text' || !lettered) {
 		const list = letters.map((l) => map[l]).filter(Boolean);
 		if (list.length) return list.join('#');
 	}
