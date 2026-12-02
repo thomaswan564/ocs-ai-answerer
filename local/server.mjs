@@ -475,7 +475,7 @@ const server = http.createServer(async (req, res) => {
 			type: String(params.type || '').trim(),
 			options: typeof params.options === 'string' ? params.options : JSON.stringify(params.options ?? '')
 		};
-		const key = cacheKeyOf([title, q.type, q.options].join('|'));
+		const key = cacheKeyOf(['v2', config.answerFormat, title, q.type, q.options].join('|'));
 		if (config.cache && cache[key]) {
 			return sendJson(res, 200, { code: 1, question: rawTitle, answer: cache[key], cached: true });
 		}

@@ -683,7 +683,7 @@ async function answerOne(settings, q, { useCache, cache, ctx }) {
 	const format = settings.answerFormat || 'letter';
 	// v6：快取鍵只用「題目 + 題型 + 設定指紋」，選項換位/微調措辭都能命中；
 	//     命中後再用「選項覆蓋率 + 文字相似度」校驗，避免不同題目撞鍵。
-	const cacheKey = new Request(`https://cache.internal/answer/v6/${hash([normText(title), type, sig].join('|'))}`, { method: 'GET' });
+	const cacheKey = new Request(`https://cache.internal/answer/v7/${hash([normText(title), type, sig].join('|'))}`, { method: 'GET' });
 
 	if (useCache && settings.cache && cache) {
 		const hit = await cache.match(cacheKey);
