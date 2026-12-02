@@ -291,7 +291,7 @@ console.log('12) 判断题 / 无字母选项');
 
 	// 判断题，选项带字母
 	const j2 = await (await post('/search', { title: '判断题二号：光年是时间单位', type: 'judgement', options: 'A. 正确\nB. 错误' }, env)).json();
-	check('帶字母的判斷題也回文字', j2.code === 1 && j2.answer === '错误', JSON.stringify(j2));
+	check('帶字母的判斷題回字母', j2.code === 1 && j2.answer === 'B', JSON.stringify(j2));
 
 	// 判断题完全没选项时，A/B 映射为 正确/错误
 	const j3 = await (await post('/search', { title: '判断题三号：无选项', type: 'judgement', options: '' }, env)).json();

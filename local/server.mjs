@@ -225,8 +225,9 @@ function normalizeAnswer(parsed, q, format) {
 
 	if (q.type === 'completion') return text || letters.map((l) => map[l]).filter(Boolean).join('#');
 
-	// 判断题：页面往往没有 A/B 字母（只有「正确 / 错误」），回文字才能被 OCS 选中
+	// 判断题：有 A/B 字母回字母（OCS 按序号对应最稳），没有字母回文字
 	if (q.type === 'judgement') {
+		if (lettered && letters.length) return letters.join('#');
 		const byLetters = letters.map((l) => map[l]).filter(Boolean).join('#');
 		if (byLetters) return byLetters;
 		if (text) return text;

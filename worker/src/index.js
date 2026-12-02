@@ -526,8 +526,12 @@ function normalizeAnswer(parsed, { type, options }, answerFormat) {
 		return letters.map((l) => map[l]).filter(Boolean).join('#');
 	}
 
-	// 判断题：页面常常没有 A/B 字母（只有「正确 / 错误」），回文字才能被 OCS 选中
+	// 判斷題：
+	//  - 選項帶 A/B 字母 → 回字母（OCS 按序號對應最穩）
+	//  - 選項沒有字母（只有「正確/錯誤」）→ 回文字
+	//  - 完全沒選項 → A=正确 / B=错误 兜底
 	if (type === 'judgement') {
+		if (lettered && letters.length) return letters.join('#');
 		const byLetters = letters.map((l) => map[l]).filter(Boolean).join('#');
 		if (byLetters) return byLetters;
 		if (text) return text;
