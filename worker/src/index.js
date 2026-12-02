@@ -1,0 +1,987 @@
+/**
+ * OCS AI 題庫 Worker（含網頁設定台）
+ *
+ * 路由：
+ *   GET  /            設定台（前端頁面，見 admin.html）
+ *   GET  /api/settings 讀取目前設定（需 token）
+ *   POST /api/settings 儲存設定（需 token）
+ *   POST /api/test     用目前設定試答一題（需 token，不走快取）
+ *   POST /search       正式搜題（OCS 用）
+ *   GET  /health       健康檢查
+ *   GET  /last         最近一次請求（排查用）
+ *
+ * 設定存於 KV（binding: OCS_SETTINGS），未設定時用 wrangler.toml 的 [vars] 預設值。
+ */
+import ADMIN_HTML from './admin.page.js';
+
+const TYPE_TEXT = {
+	single: '单选题（只有一个正确选项）',
+	multiple: '多选题（可能有一个或多个正确选项）',
+	judgement: '判断题（从选项中选出正确的一个）',
+	completion: '填空题（没有选项，直接给出答案文本）'
+};
+
+const DEFAULT_SYSTEM_PROMPT = [
+	'你是一个严谨的考试答题助手。',
+	'你只会收到一道题目和它的选项，必须基于学科知识独立作答，不要臆造题目外的信息。',
+	'如果题目来自高校思政课（如《思想道德与法治》），请按教材的规范表述判断。',
+	'最终只输出一个 JSON 对象，不要输出 markdown 代码块、不要输出解释。'
+].join('\n');
+
+const DEFAULT_USER_TEMPLATE = [
+	'题型：{{typeText}}',
+	'题目：{{title}}',
+	'选项：{{optionsBlock}}',
+	'',
+	'作答规则：',
+	'1. 单选题/判断题：只选一个最正确的选项，输出该选项的字母。',
+	'2. 多选题：列出所有正确选项的字母（按字母序）。',
+	'3. 填空题：直接给出最终答案文本（尽量简短、与标准答案一致）。',
+	'4. 如果题目或选项明显不完整、无法作答，letters 返回空数组，并在 reason 说明。',
+	'',
+	'输出格式：',
+	'{"letters":["A"],"text":"","reason":"一句话理由"}',
+	'- letters：正确选项字母数组（单选/判断仅 1 个，多选可多个，填空题可为空）',
+	'- text：填空题答案；单选题可留空',
+	'- reason：不超过 30 字'
+].join('\n');
+
+const MODEL_OPTIONS = [
+	'@cf/qwen/qwen3.8-27b',
+	'@cf/meta/llama-3.3-70b-instruct-fp8-fast',
+	'@cf/meta/llama-4-scout-17b-16e-instruct',
+	'@cf/mistralai/mistral-small-3.1-24b-instruct',
+	'@cf/openai/gpt-oss-120b',
+	'@cf/openai/gpt-oss-20b',
+	'@cf/google/gemma-4-26b-a4b-it',
+	'@cf/qwen/qwen2.5-coder-32b-instruct'
+];
+
+/* ------------------------------ 工具 ------------------------------ */
+
+function hash(str) {
+	let h = 0x811c9dc5;
+	for (let i = 0; i < str.length; i++) {
+		h ^= str.charCodeAt(i);
+		h = Math.imul(h, 0x01000193) >>> 0;
+	}
+	return h.toString(16).padStart(8, '0');
+}
+
+function corsHeaders(request) {
+	const origin = request.headers.get('Origin');
+	const reqHeaders = request.headers.get('Access-Control-Request-Headers');
+	return {
+		...(origin ? { 'Access-Control-Allow-Origin': origin, Vary: 'Origin' } : { 'Access-Control-Allow-Origin': '*' }),
+		'Access-Control-Allow-Credentials': 'true',
+		'Access-Control-Allow-Headers': reqHeaders || '*',
+		'Access-Control-Allow-Methods': 'POST, GET, OPTIONS',
+		'Access-Control-Allow-Private-Network': 'true',
+		'Access-Control-Max-Age': '86400'
+	};
+}
+
+function json(body, status = 200, cors = {}) {
+	return new Response(JSON.stringify(body ?? null), {
+		status,
+		headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...cors }
+	});
+}
+
+function cleanTitle(title) {
+	return String(title || '')
+		.replace(/^\s*[【\[][^】\]]{1,8}[】\]]\s*/, '')
+		.replace(/\s+/g, ' ')
+		.trim();
+}
+
+function parseOptions(options) {
+	const lines = String(options || '')
+		.split('\n')
+		.map((s) => s.trim())
+		.filter(Boolean);
+	const map = {};
+	for (const line of lines) {
+		const m = line.match(/^([A-Za-z])\s*[.、．:：)）]\s*(.*)$/);
+		if (m) map[m[1].toUpperCase()] = m[2].trim();
+	}
+	return { lines, map };
+}
+
+function parseParams(request, url, rawBody) {
+	const contentType = (request.headers.get('content-type') || '').toLowerCase();
+	const out = {};
+	let parsedBody = {};
+	if (rawBody) {
+		const text = rawBody.trim();
+		if (text.startsWith('{') || text.startsWith('[')) {
+			try {
+				parsedBody = JSON.parse(text);
+			} catch {}
+		}
+		if (!Object.keys(parsedBody).length) {
+			try {
+				const sp = new URLSearchParams(text);
+				const obj = {};
+				for (const [k, v] of sp) obj[k] = v;
+				if (Object.keys(obj).length) parsedBody = obj;
+			} catch {}
+		}
+		if (!Object.keys(parsedBody).length && /json/.test(contentType)) {
+			try {
+				parsedBody = JSON.parse(text);
+			} catch {}
+		}
+	}
+	for (const [k, v] of url.searchParams) out[k] = v;
+	if (parsedBody && typeof parsedBody === 'object') Object.assign(out, parsedBody);
+	return { params: out, contentType };
+}
+
+/* ----------------------------- 設定 ----------------------------- */
+
+function defaultSettings(env) {
+	return {
+		provider: env.AI_API_KEY ? 'external' : 'cloudflare',
+		cfModel: env.CF_MODEL || '@cf/qwen/qwen3.8-27b',
+		cfFallback: env.CF_MODEL_FALLBACK || '@cf/meta/llama-3.3-70b-instruct-fp8-fast',
+		baseURL: env.AI_BASE_URL || 'https://api.deepseek.com',
+		extModel: env.AI_MODEL || 'deepseek-chat',
+		apiKey: env.AI_API_KEY || '',
+		jsonMode: String(env.JSON_MODE ?? '1') !== '0',
+		temperature: 0,
+		maxTokens: Number(env.MAX_TOKENS || 512),
+		answerFormat: env.ANSWER_FORMAT || 'letter',
+		consensus: String(env.CONSENSUS ?? '0') === '1',
+		consensusThreshold: Number(env.CONSENSUS_THRESHOLD || 0.75),
+		voting: false,
+		votingModels: ['@cf/qwen/qwen3.8-27b', '@cf/meta/llama-3.3-70b-instruct-fp8-fast', '@cf/mistralai/mistral-small-3.1-24b-instruct'],
+		cache: true,
+		systemPrompt: DEFAULT_SYSTEM_PROMPT,
+		userTemplate: DEFAULT_USER_TEMPLATE
+	};
+}
+
+async function loadSettings(env) {
+	const base = defaultSettings(env);
+	if (!env.OCS_SETTINGS) return base;
+	try {
+		const raw = await env.OCS_SETTINGS.get('config');
+		if (!raw) return base;
+		return { ...base, ...JSON.parse(raw) };
+	} catch {
+		return base;
+	}
+}
+
+async function saveSettings(env, patch) {
+	const current = await loadSettings(env);
+	const next = { ...current, ...patch };
+	// 空字串表示「不修改 API Key」
+	if (patch && patch.apiKey === '') next.apiKey = current.apiKey;
+	if (env.OCS_SETTINGS) await env.OCS_SETTINGS.put('config', JSON.stringify(next));
+	return next;
+}
+
+/** 設定指紋：換模型 / 換提示詞 / 改參數 -> 快取自動失效 */
+function settingsSignature(s) {
+	return hash(
+		[
+			s.provider,
+			s.cfModel,
+			s.cfFallback,
+			s.baseURL,
+			s.extModel,
+			s.maxTokens,
+			s.temperature,
+			s.answerFormat,
+			s.consensus ? '1' : '0',
+			s.voting ? '1:' + (s.votingModels || []).join(',') : '0',
+			s.systemPrompt,
+			s.userTemplate
+		].join('|')
+	);
+}
+
+/* ----------------------------- 提示詞 ----------------------------- */
+
+function buildMessages(settings, { title, type, options, force }) {
+	const { lines } = parseOptions(options);
+	const typeText = TYPE_TEXT[type] || '未知题型，按题目内容判断';
+	const optionsBlock = lines.length ? `\n${lines.join('\n')}` : '（无，填空题）';
+
+	let user = String(settings.userTemplate || DEFAULT_USER_TEMPLATE)
+		.split('{{typeText}}')
+		.join(typeText)
+		.split('{{title}}')
+		.join(title)
+		.split('{{optionsBlock}}')
+		.join(optionsBlock)
+		.split('{{type}}')
+		.join(type || '')
+		.split('{{options}}')
+		.join(lines.join('\n'));
+
+	// 強制作答：用於模型第一次交白卷時的補救
+	if (force) {
+		user += [
+			'',
+			'【重要】无论题目是否完整、是否有把握，都必须给出一个答案：',
+			lines.length ? 'letters 必须包含至少一个选项字母（如 ["A"]），绝对不能为空数组。' : 'text 必须给出一个最可能的答案文本，不能为空。',
+			'若不确定，选你认为最可能的那个，并在 reason 里写明「不确定」。'
+		].join('\n');
+	}
+
+	return [
+		{ role: 'system', content: settings.systemPrompt || DEFAULT_SYSTEM_PROMPT },
+		{ role: 'user', content: user }
+	];
+}
+
+/* ----------------------------- 模型調用 ----------------------------- */
+
+function mockAnswer(type) {
+	if (type === 'multiple') return { letters: ['A', 'C'], text: '', reason: 'mock 多选' };
+	if (type === 'completion') return { letters: [], text: 'mock 填空答案', reason: 'mock 填空' };
+	return { letters: ['A'], text: '', reason: 'mock 单选' };
+}
+
+function extractJson(text) {
+	const raw = String(text || '').trim();
+	const fenced = raw.match(/```(?:json)?\s*([\s\S]*?)```/i);
+	const candidate = fenced ? fenced[1].trim() : raw;
+	try {
+		return JSON.parse(candidate);
+	} catch {}
+	const start = candidate.indexOf('{');
+	const end = candidate.lastIndexOf('}');
+	if (start >= 0 && end > start) {
+		try {
+			return JSON.parse(candidate.slice(start, end + 1));
+		} catch {}
+	}
+	return null;
+}
+
+async function runWorkersAI(settings, q, model) {
+	const useModel = model || settings.cfModel;
+	const res = await env_AI(settings).run(useModel, {
+		messages: buildMessages(settings, q),
+		temperature: Number(settings.temperature ?? 0),
+		max_tokens: Number(settings.maxTokens || 512)
+	});
+	const content =
+		typeof res === 'string'
+			? res
+			: res?.response ??
+			  res?.choices?.[0]?.message?.content ??
+			  res?.choices?.[0]?.message?.reasoning ??
+			  res?.result?.response ??
+			  res?.result?.choices?.[0]?.message?.content;
+	const parsed = extractJson(typeof content === 'string' ? content : JSON.stringify(content));
+	if (!parsed) throw new Error(`无法解析模型输出：${String(content).slice(0, 200)}`);
+	return parsed;
+}
+
+// 由 handle() 注入當前請求的 env（Workers AI binding）
+let currentAI = null;
+function env_AI() {
+	if (!currentAI) throw new Error('Workers AI 未绑定');
+	return currentAI;
+}
+
+/** 從各種模型回應格式取出純文字 */
+function contentOf(res) {
+	const c =
+		typeof res === 'string'
+			? res
+			: res?.response ?? res?.choices?.[0]?.message?.content ?? res?.choices?.[0]?.message?.reasoning ?? res?.result?.response ?? res?.result?.choices?.[0]?.message?.content;
+	return typeof c === 'string' ? c : c == null ? '' : JSON.stringify(c);
+}
+
+/** 自由對話（不要求 JSON），用於生成提示詞建議 */
+async function askRaw(settings, messages, { maxTokens = 700, temperature = 0.3 } = {}) {
+	if (settings.provider === 'external' && settings.apiKey) {
+		const baseURL = String(settings.baseURL || 'https://api.deepseek.com').replace(/\/+$/, '');
+		const res = await fetch(`${baseURL}/chat/completions`, {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${settings.apiKey}` },
+			body: JSON.stringify({ model: settings.extModel || 'deepseek-chat', temperature, max_tokens: maxTokens, messages })
+		});
+		const data = await res.json().catch(() => null);
+		if (!res.ok) throw new Error(`AI 接口 ${res.status}`);
+		const text = contentOf(data);
+		if (!text) throw new Error('模型返回为空');
+		return text;
+	}
+	const res = await env_AI().run(settings.cfModel || '@cf/meta/llama-3.3-70b-instruct-fp8-fast', { messages, temperature, max_tokens: maxTokens });
+	const text = contentOf(res);
+	if (!text) throw new Error('模型返回为空');
+	return text;
+}
+
+async function runExternalAI(settings, q) {
+	const apiKey = settings.apiKey;
+	if (!apiKey) throw new Error('未配置 API Key');
+	const baseURL = String(settings.baseURL || 'https://api.deepseek.com').replace(/\/+$/, '');
+	const body = {
+		model: settings.extModel || 'deepseek-chat',
+		temperature: Number(settings.temperature ?? 0),
+		max_tokens: Number(settings.maxTokens || 512),
+		messages: buildMessages(settings, q)
+	};
+	if (settings.jsonMode) body.response_format = { type: 'json_object' };
+
+	const controller = new AbortController();
+	const timer = setTimeout(() => controller.abort(), 60000);
+	let res;
+	try {
+		res = await fetch(`${baseURL}/chat/completions`, {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+			body: JSON.stringify(body),
+			signal: controller.signal
+		});
+	} finally {
+		clearTimeout(timer);
+	}
+	const text = await res.text();
+	if (!res.ok) throw new Error(`AI 接口 ${res.status}：${text.slice(0, 200)}`);
+	let data;
+	try {
+		data = JSON.parse(text);
+	} catch {
+		throw new Error(`AI 返回非 JSON：${text.slice(0, 200)}`);
+	}
+	const parsed = extractJson(data?.choices?.[0]?.message?.content);
+	if (!parsed) throw new Error(`无法解析模型输出：${String(data?.choices?.[0]?.message?.content).slice(0, 200)}`);
+	return parsed;
+}
+
+async function askVoting(settings, q) {
+	const models = (settings.votingModels || [])
+		.map((m) => String(m || '').trim())
+		.filter(Boolean)
+		.slice(0, 5);
+	if (models.length < 2) return null;
+
+	const format = settings.answerFormat || 'letter';
+	const settled = await Promise.allSettled(models.map((m) => runWorkersAI(settings, q, m)));
+	const votes = new Map();
+	settled.forEach((r, i) => {
+		if (r.status !== 'fulfilled') return;
+		const ans = normalizeAnswer(r.value, q, format);
+		if (!ans) return;
+		const rec = votes.get(ans) || { count: 0, parsed: r.value, model: models[i] };
+		rec.count++;
+		votes.set(ans, rec);
+	});
+	if (!votes.size) return null;
+
+	const ranked = [...votes.entries()].sort((a, b) => b[1].count - a[1].count);
+	const [answer, info] = ranked[0];
+	const tie = ranked.length > 1 && ranked[1][1].count === info.count;
+	return {
+		...info.parsed,
+		reason: `${info.parsed?.reason || ''}（投票 ${info.count}/${settled.length}${tie ? '·平票取首选' : ''}）`.trim(),
+		votedAnswer: answer
+	};
+}
+
+async function askAI(settings, q) {
+	const useExternal = settings.provider === 'external' && settings.apiKey;
+	if (useExternal) return runExternalAI(settings, q);
+
+	// 多模型投票優先（並行，多數決）
+	if (settings.voting) {
+		try {
+			const voted = await askVoting(settings, q);
+			if (voted) return voted;
+		} catch {
+			// 投票失敗就退回單模型
+		}
+	}
+
+	let primary;
+	try {
+		primary = await runWorkersAI(settings, q);
+	} catch (e) {
+		primary = await runWorkersAI(settings, q, settings.cfFallback);
+	}
+
+	if (!settings.consensus) return primary;
+
+	// 選擇性二次確認：多選或置信度低於門檻
+	const conf = Number(primary?.confidence);
+	const low = Number.isFinite(conf) && conf < Number(settings.consensusThreshold ?? 0.75);
+	if (!(q.type === 'multiple' || low)) return primary;
+
+	const format = settings.answerFormat || 'letter';
+	const first = normalizeAnswer(primary, q, format);
+	try {
+		const second = await runWorkersAI(settings, q, '@cf/mistralai/mistral-small-3.1-24b-instruct');
+		const secondAnswer = normalizeAnswer(second, q, format);
+		if (secondAnswer === first) return { ...primary, reason: `${primary?.reason || ''}（双模型一致）`.trim() };
+		const judge = await runWorkersAI(settings, q, '@cf/openai/gpt-oss-20b');
+		return normalizeAnswer(judge, q, format) ? judge : primary;
+	} catch {
+		return primary;
+	}
+}
+
+/** 補救：明確要求「必須給出一個答案」再問一次 */
+async function askForced(settings, q) {
+	const s = { ...settings, voting: false, consensus: false };
+	const fq = { ...q, force: true };
+	try {
+		if (s.provider === 'external' && s.apiKey) return await runExternalAI(s, fq);
+		return await runWorkersAI(s, fq);
+	} catch {
+		return null;
+	}
+}
+
+/* ----------------------------- 答案歸一化 ----------------------------- */
+
+function normalizeAnswer(parsed, { type, options }, answerFormat) {
+	const { map } = parseOptions(options);
+	let letters = Array.isArray(parsed.letters)
+		? parsed.letters.map((x) => String(x).trim().toUpperCase()).filter(Boolean)
+		: String(parsed.letters || '')
+				.toUpperCase()
+				.split(/[\s,，#]+/)
+				.filter(Boolean);
+	letters = [...new Set(letters)].sort();
+	if (type !== 'multiple' && letters.length > 1) letters = letters.slice(0, 1);
+
+	const text = String(parsed.text || '').trim();
+	if (type === 'completion') {
+		if (text) return text;
+		return letters.map((l) => map[l]).filter(Boolean).join('#');
+	}
+	if (!letters.length) return text;
+	if (answerFormat === 'text') {
+		const list = letters.map((l) => map[l]).filter(Boolean);
+		if (list.length) return list.join('#');
+	}
+	return letters.join('#');
+}
+
+/* --------------------------- 答題記錄 / 錯題本 --------------------------- */
+
+const LOG_KEY = 'log';
+const LOG_LIMIT = 300;
+
+const CATEGORY_RULES = [
+	['思政/法治', /理想|信念|道德|人生|价值|社会主义|中国|党|宪法|法律|法治|民族|复兴|爱国|马克思|新时代|集体|精神/],
+	['计算机', /计算机|程序|算法|数据|网络|协议|系统|软件|硬件|CPU|内存|数据库|编程|变量|函数|字节|操作系统|Java|Python|HTML|Excel|Word|PPT|网页/],
+	['英语', /英语|单词|词义|grammar|English|翻译|句子|词汇|时态/],
+	['数学', /方程|函数|概率|矩阵|积分|导数|极限|几何|三角|计算|面积|体积|排列|组合/],
+	['物理', /电流|电压|电阻|功率|速度|加速度|力学|光学|热量|能量|电磁/],
+	['职业/就业', /职业|就业|简历|面试|劳动|合同|权益|岗位/]
+];
+
+function categorize(title) {
+	const text = String(title || '');
+	for (const [name, re] of CATEGORY_RULES) if (re.test(text)) return name;
+	return '其他';
+}
+
+async function readLog(env) {
+	if (!env.OCS_SETTINGS) return [];
+	try {
+		const raw = await env.OCS_SETTINGS.get(LOG_KEY);
+		const list = raw ? JSON.parse(raw) : [];
+		return Array.isArray(list) ? list : [];
+	} catch {
+		return [];
+	}
+}
+
+async function appendLog(env, entry) {
+	if (!env.OCS_SETTINGS) return;
+	try {
+		const list = await readLog(env);
+		list.push(entry);
+		await env.OCS_SETTINGS.put(LOG_KEY, JSON.stringify(list.slice(-LOG_LIMIT)));
+	} catch {}
+}
+
+async function markLog(env, id, verdict) {
+	if (!env.OCS_SETTINGS) return false;
+	const list = await readLog(env);
+	const target = list.find((e) => e.id === id);
+	if (!target) return false;
+	target.verdict = verdict || null;
+	await env.OCS_SETTINGS.put(LOG_KEY, JSON.stringify(list));
+	return true;
+}
+
+function computeStats(entries) {
+	const byType = {};
+	const byCategory = {};
+	let right = 0;
+	let wrong = 0;
+
+	const bump = (bucket, key, verdict) => {
+		bucket[key] = bucket[key] || { total: 0, judged: 0, wrong: 0 };
+		bucket[key].total++;
+		if (verdict) {
+			bucket[key].judged++;
+			if (verdict === 'wrong') bucket[key].wrong++;
+		}
+	};
+
+	for (const e of entries) {
+		bump(byType, e.type || 'unknown', e.verdict);
+		bump(byCategory, e.category || categorize(e.title), e.verdict);
+		if (e.verdict === 'right') right++;
+		if (e.verdict === 'wrong') wrong++;
+	}
+
+	const judged = right + wrong;
+	return {
+		total: entries.length,
+		judged,
+		right,
+		wrong,
+		accuracy: judged ? Math.round((right / judged) * 100) : null,
+		byType,
+		byCategory
+	};
+}
+
+/** 正規化文字：去空白與常見標點，用於跨「選項順序不同」的比對 */
+function normText(s) {
+	return String(s || '')
+		.toLowerCase()
+		.replace(/\s+/g, '')
+		.replace(/[。．.，,、；;：:！!？?"'“”‘’（）()【】[\]]/g, '');
+}
+
+/** 字符二元組相似度（Dice），用於「文字略有差異」的模糊比對 */
+function bigrams(s) {
+	const set = new Set();
+	if (!s) return set;
+	if (s.length === 1) set.add(s);
+	for (let i = 0; i < s.length - 1; i++) set.add(s.slice(i, i + 2));
+	return set;
+}
+
+function dice(a, b) {
+	if (!a || !b) return 0;
+	if (a === b) return 1;
+	const A = bigrams(a);
+	const B = bigrams(b);
+	if (!A.size || !B.size) return 0;
+	let inter = 0;
+	for (const g of A) if (B.has(g)) inter++;
+	return (2 * inter) / (A.size + B.size);
+}
+
+/** 類似程度：完全相同 1；互相包含 ≥0.85；其餘用 Dice */
+function similarity(a, b) {
+	const x = normText(a);
+	const y = normText(b);
+	if (!x || !y) return 0;
+	if (x === y) return 1;
+	if (x.includes(y) || y.includes(x)) return Math.max(0.85, dice(x, y));
+	return dice(x, y);
+}
+
+/** 在當前選項裡找最像「答案文字」的那個，回傳字母與分數 */
+function bestMatch(options, text, threshold = 0.6) {
+	const { map } = parseOptions(options);
+	const target = normText(text);
+	let best = { letter: '', score: 0 };
+	if (!target) return best;
+	for (const [letter, optText] of Object.entries(map)) {
+		const score = similarity(target, optText);
+		if (score > best.score) best = { letter, score };
+	}
+	return best.score >= threshold ? best : { letter: '', score: best.score };
+}
+
+/** 兩組選項的覆蓋率：判斷「是不是同一題的同一批選項（可能換位/微調措辭）」 */
+function optionOverlap(stored = [], current = [], threshold = 0.6) {
+	if (!stored.length || !current.length) return 0;
+	let hit = 0;
+	for (const c of current) {
+		if (stored.some((s) => similarity(s, c) >= threshold)) hit++;
+	}
+	return hit / Math.max(stored.length, current.length);
+}
+
+/** 選項原始文字（去字母前綴） */
+function optionTextList(options) {
+	const { lines } = parseOptions(options);
+	return lines.map((l) => l.replace(/^[A-Za-z]\s*[.、．:：)）]\s*/, '').trim());
+}
+
+/** 用「答案文字」在當前選項裡找回對應字母（順序變了、措辭小改也能對上） */
+function letterForText(options, text) {
+	return bestMatch(options, text)?.letter || '';
+}
+
+/** 把答案字串轉成「選項文字」陣列（快取存語意，不存會隨順序改變的字母） */
+function answerTexts(answer, q, answerFormat) {
+	if (q.type === 'completion') return [String(answer)];
+	if (answerFormat === 'text') return String(answer).split('#').filter(Boolean);
+	const { map } = parseOptions(q.options);
+	return String(answer)
+		.split('#')
+		.map((l) => map[l.trim().toUpperCase()] || '')
+		.filter(Boolean);
+}
+
+/* ------------------------------ 主流程 ------------------------------ */
+
+async function answerOne(settings, q, { useCache, cache, ctx }) {
+	const { title, type, options } = q;
+	const rawTitle = q.rawTitle ?? title;
+	const sig = settingsSignature(settings);
+	const format = settings.answerFormat || 'letter';
+	// v6：快取鍵只用「題目 + 題型 + 設定指紋」，選項換位/微調措辭都能命中；
+	//     命中後再用「選項覆蓋率 + 文字相似度」校驗，避免不同題目撞鍵。
+	const cacheKey = new Request(`https://cache.internal/answer/v6/${hash([normText(title), type, sig].join('|'))}`, { method: 'GET' });
+
+	if (useCache && settings.cache && cache) {
+		const hit = await cache.match(cacheKey);
+		if (hit) {
+			const raw = await hit.text();
+			let rec = null;
+			try {
+				rec = JSON.parse(raw);
+			} catch {
+				rec = null;
+			}
+			if (rec && Array.isArray(rec.texts) && rec.texts.length) {
+				const currentOptions = optionTextList(options);
+				const overlap = type === 'completion' ? 1 : optionOverlap(rec.options || [], currentOptions);
+				if (overlap >= 0.6) {
+					if (format === 'text' || type === 'completion') {
+						return { code: 1, question: rawTitle, answer: rec.texts.join('#'), cached: true };
+					}
+					const letters = rec.texts.map((t) => letterForText(options, t));
+					if (letters.length === rec.texts.length && letters.every(Boolean)) {
+						return { code: 1, question: rawTitle, answer: letters.join('#'), cached: true };
+					}
+				}
+				// 對不上（換了題目或選項差太多）→ 當作沒命中，重新作答
+			}
+		}
+	}
+
+	const started = Date.now();
+	const parsed = await askAI(settings, q);
+	let answer = normalizeAnswer(parsed, q, format);
+	let note = '';
+
+	// 模型交白卷（letters/text 都空）→ 強制再問一次
+	if (!answer) {
+		const retry = await askForced(settings, q);
+		if (retry) {
+			answer = normalizeAnswer(retry, q, format);
+			if (answer) note = '（强制作答）';
+		}
+	}
+
+	// 仍然沒有答案：有選項就給一個保底答案，絕不空手而回
+	if (!answer) {
+		const letters = Object.keys(parseOptions(options).map);
+		if (letters.length) {
+			answer = format === 'text' ? optionTextList(options)[0] || letters[0] : letters[0];
+			note = '（模型未作答，已取默认选项，请自行核对）';
+		} else if (type === 'completion') {
+			answer = String(parsed?.text || '').trim() || '（未能确定）';
+			note = '（模型未作答，已给占位答案，请自行核对）';
+		}
+	}
+
+	if (!answer) return { code: 0, msg: parsed?.reason ? `AI 无法确定答案：${parsed.reason}` : 'AI 返回空答案' };
+
+	if (useCache && settings.cache && cache && ctx?.waitUntil) {
+		const texts = answerTexts(answer, q, format);
+		const record = { texts, options: optionTextList(options), answer, ts: Date.now(), forced: Boolean(note) };
+		ctx.waitUntil(cache.put(cacheKey, new Response(JSON.stringify(record), { headers: { 'Cache-Control': 'max-age=604800' } })));
+	}
+	const reason = [parsed?.reason || '', note].filter(Boolean).join(' ');
+	return { code: 1, question: rawTitle, answer, reason, cached: false, ms: Date.now() - started };
+}
+
+export default {
+	async fetch(request, env, ctx) {
+		currentAI = env.AI || null;
+		try {
+			return await handle(request, env, ctx);
+		} catch (e) {
+			return json({ code: 0, msg: 'Worker 异常：' + (e?.stack || e?.message || String(e)) }, 200, corsHeaders(request));
+		}
+	}
+};
+
+function isAuthed(request, url, env) {
+	if (!env.ACCESS_TOKEN) return true;
+	const token = request.headers.get('x-access-token') || url.searchParams.get('token');
+	return token === env.ACCESS_TOKEN;
+}
+
+async function handle(request, env, ctx) {
+	const url = new URL(request.url);
+	const cors = corsHeaders(request);
+	const cache = typeof caches !== 'undefined' ? caches.default : null;
+
+	if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
+
+	/* ---------- 設定台頁面 ---------- */
+	if (request.method === 'GET' && (url.pathname === '/' || url.pathname === '/admin')) {
+		const token = url.searchParams.get('token') || '';
+		const page = ADMIN_HTML.replace('__TOKEN__', token).replace('__MODELS__', JSON.stringify(MODEL_OPTIONS));
+		return new Response(page, {
+			headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }
+		});
+	}
+
+	/* ---------- 設定 API ---------- */
+	if (url.pathname === '/api/settings') {
+		if (!isAuthed(request, url, env)) return json({ code: 0, msg: 'token 无效' }, 401, cors);
+		const settings = await loadSettings(env);
+		if (request.method === 'GET') {
+			const { apiKey, ...rest } = settings;
+			return json({ code: 1, settings: { ...rest, hasApiKey: Boolean(apiKey) } }, 200, cors);
+		}
+		if (request.method === 'POST') {
+			const body = await request.json().catch(() => ({}));
+			const next = await saveSettings(env, body);
+			const { apiKey, ...rest } = next;
+			return json({ code: 1, settings: { ...rest, hasApiKey: Boolean(apiKey) } }, 200, cors);
+		}
+		return json({ code: 0, msg: 'Method Not Allowed' }, 405, cors);
+	}
+
+	if (url.pathname === '/api/test') {
+		if (!isAuthed(request, url, env)) return json({ code: 0, msg: 'token 无效' }, 401, cors);
+		const body = await request.json().catch(() => ({}));
+		const settings = await loadSettings(env);
+		const title = cleanTitle(body.title);
+		if (!title) return json({ code: 0, msg: '题目为空' }, 200, cors);
+		const q = {
+			title,
+			rawTitle: String(body.title || ''),
+			type: String(body.type || 'single'),
+			options: String(body.options || '')
+		};
+		const started = Date.now();
+		try {
+			const res = await answerOne(settings, q, { useCache: false, cache, ctx });
+			return json({ ...res, ms: Date.now() - started, model: settings.provider === 'external' ? settings.extModel : settings.cfModel }, 200, cors);
+		} catch (e) {
+			return json({ code: 0, msg: '测试失败：' + e.message }, 200, cors);
+		}
+	}
+
+	/* ---------- 答題記錄 / 錯題本 ---------- */
+	if (url.pathname === '/api/log') {
+		if (!isAuthed(request, url, env)) return json({ code: 0, msg: 'token 无效' }, 401, cors);
+		const limit = Math.min(Number(url.searchParams.get('limit') || 200), LOG_LIMIT);
+		const list = await readLog(env);
+		const entries = list
+			.slice()
+			.reverse()
+			.slice(0, limit)
+			.map((e) => ({ ...e, category: e.category || categorize(e.title) }));
+		return json({ code: 1, entries, stats: computeStats(list) }, 200, cors);
+	}
+
+	if (url.pathname === '/api/log/mark') {
+		if (!isAuthed(request, url, env)) return json({ code: 0, msg: 'token 无效' }, 401, cors);
+		if (request.method !== 'POST') return json({ code: 0, msg: 'Method Not Allowed' }, 405, cors);
+		const body = await request.json().catch(() => ({}));
+		const verdict = body.verdict === 'right' || body.verdict === 'wrong' ? body.verdict : null;
+		const ok = await markLog(env, String(body.id || ''), verdict);
+		return json({ code: ok ? 1 : 0, msg: ok ? '' : '找不到该记录' }, ok ? 200 : 404, cors);
+	}
+
+	if (url.pathname === '/api/suggest') {
+		if (!isAuthed(request, url, env)) return json({ code: 0, msg: 'token 无效' }, 401, cors);
+		if (request.method !== 'POST') return json({ code: 0, msg: 'Method Not Allowed' }, 405, cors);
+		const settings = await loadSettings(env);
+		const list = await readLog(env);
+		const wrong = list.filter((e) => e.verdict === 'wrong').slice(-12);
+		if (!wrong.length) return json({ code: 0, msg: '还没有标记为「错」的题目，先在答题记录里点 ✗' }, 200, cors);
+
+		const lines = wrong
+			.map((e, i) => `${i + 1}. [${e.type || '未知'}] ${e.title}\n   选项：${String(e.options || '').replace(/\n/g, ' / ')}\n   AI 答：${e.answer}`)
+			.join('\n');
+		const messages = [
+			{ role: 'system', content: '你是提示词优化助手，只输出中文要点，不要寒暄、不要长解释。' },
+			{
+				role: 'user',
+				content: [
+					'下面是一位学生用 AI 答题时答错的题目（含题型、选项、AI 当时的答案）。',
+					'请归纳这些错题的共性，输出 3~5 条可直接追加到 System Prompt 的中文规则：',
+					'每条一行、以「- 」开头、不超过 40 字，只写「如何避免这类错误」，不要重复题目内容。',
+					'',
+					lines
+				].join('\n')
+			}
+		];
+		try {
+			const suggestion = await askRaw(settings, messages, { maxTokens: 600, temperature: 0.3 });
+			return json({ code: 1, suggestion: String(suggestion).trim(), basedOn: wrong.length }, 200, cors);
+		} catch (e) {
+			return json({ code: 0, msg: '生成失败：' + e.message }, 200, cors);
+		}
+	}
+
+	if (url.pathname === '/api/log/delete') {
+		if (!isAuthed(request, url, env)) return json({ code: 0, msg: 'token 无效' }, 401, cors);
+		if (request.method !== 'POST') return json({ code: 0, msg: 'Method Not Allowed' }, 405, cors);
+		const body = await request.json().catch(() => ({}));
+		const id = String(body.id || '');
+		const list = await readLog(env);
+		const next = list.filter((e) => e.id !== id);
+		if (env.OCS_SETTINGS && next.length !== list.length) await env.OCS_SETTINGS.put(LOG_KEY, JSON.stringify(next));
+		return json({ code: next.length !== list.length ? 1 : 0 }, 200, cors);
+	}
+
+	/* ---------- 健康 / 診斷 ---------- */
+	if (url.pathname === '/health') {
+		const s = await loadSettings(env);
+		return json(
+			{
+				code: 1,
+				ok: true,
+				provider: s.provider === 'external' && s.apiKey ? 'external:' + s.baseURL : 'cloudflare-workers-ai',
+				model: s.provider === 'external' && s.apiKey ? s.extModel : s.cfModel,
+				apiKeyConfigured: Boolean(s.apiKey),
+				authRequired: Boolean(env.ACCESS_TOKEN),
+				settingsStored: Boolean(env.OCS_SETTINGS)
+			},
+			200,
+			cors
+		);
+	}
+
+	if (url.pathname === '/last') {
+		// 優先讀 KV（持久，不會因快取過期而消失）
+		if (env.OCS_SETTINGS) {
+			const raw = await env.OCS_SETTINGS.get('last').catch(() => null);
+			if (raw) {
+				return new Response(raw, {
+					headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...cors }
+				});
+			}
+		}
+		if (!cache) return json({ code: 0, msg: '还没有收到任何请求' }, 200, cors);
+		const hit = await cache.match(new Request('https://cache.internal/last-request'));
+		if (!hit) return json({ code: 0, msg: '还没有收到任何请求' }, 200, cors);
+		return new Response(await hit.text(), {
+			headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...cors }
+		});
+	}
+
+	/* ---------- 搜題 ---------- */
+	const pathTokenMatch = url.pathname.match(/^\/api\/([^/]+)\/search$/);
+	const isSearchPath = url.pathname === '/search' || Boolean(pathTokenMatch);
+	if (!isSearchPath) return json({ code: 0, msg: 'Not Found' }, 404, cors);
+
+	const rawBody = await request.text();
+	const { params } = parseParams(request, url, rawBody);
+
+	// 記錄本次請求（KV，持久）：排查「Failed to fetch」時看請求到底有沒有到
+	if (env.OCS_SETTINGS) {
+		const snapshot = JSON.stringify({
+			ts: Date.now(),
+			time: new Date().toISOString(),
+			method: request.method,
+			path: url.pathname,
+			tokenInPath: Boolean(pathTokenMatch),
+			tokenHeader: Boolean(request.headers.get('x-access-token')),
+			origin: request.headers.get('Origin'),
+			referer: request.headers.get('Referer'),
+			ua: String(request.headers.get('User-Agent') || '').slice(0, 120),
+			title: String(params.title ?? params.question ?? '').slice(0, 80),
+			type: params.type ?? null,
+			bodyPreview: rawBody.slice(0, 200)
+		});
+		const p = env.OCS_SETTINGS.put('last', snapshot).catch(() => {});
+		if (ctx?.waitUntil) ctx.waitUntil(p);
+	}
+
+	if (request.method === 'HEAD' || (request.method === 'GET' && !params.title && !params.question && !params.q)) {
+		const body = request.method === 'HEAD' ? null : JSON.stringify({ code: 1, ok: true, service: 'ocs-ai-answerer' });
+		return new Response(body, { status: 200, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...cors } });
+	}
+
+	if (env.ACCESS_TOKEN) {
+		const token = request.headers.get('x-access-token') || url.searchParams.get('token') || params.token || (pathTokenMatch ? decodeURIComponent(pathTokenMatch[1]) : '');
+		if (token !== env.ACCESS_TOKEN) {
+			if (cache && ctx?.waitUntil) {
+				ctx.waitUntil(
+					cache.put(
+						new Request('https://cache.internal/last-request'),
+						new Response(JSON.stringify({ time: new Date().toISOString(), kind: 'search', error: 'token', method: request.method, body: rawBody.slice(0, 400) }), {
+							headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'max-age=3600' }
+						})
+					)
+				);
+			}
+			return json({ code: 0, msg: 'ACCESS_TOKEN 校验失败' }, 401, cors);
+		}
+	}
+
+	const rawTitle = String(params.title ?? params.question ?? params.q ?? '');
+	const title = cleanTitle(rawTitle);
+	if (!title) return json({ code: 0, msg: '题目为空：没收到 title 参数' }, 200, cors);
+
+	const q = {
+		title,
+		rawTitle,
+		type: String(params.type || '').trim(),
+		options: typeof params.options === 'string' ? params.options : JSON.stringify(params.options ?? '')
+	};
+
+	const settings = await loadSettings(env);
+	const modelLabel = settings.provider === 'external' && settings.apiKey
+		? settings.extModel
+		: settings.voting
+		? '投票:' + (settings.votingModels || []).length + '模型'
+		: settings.cfModel;
+	try {
+		const res = await answerOne(settings, q, { useCache: true, cache, ctx });
+
+		// 新算出的答案才寫入錯題本（快取命中不重複記）
+		if (res.code === 1 && !res.cached) {
+			const entry = {
+				id: hash(title + '|' + Date.now() + '|' + Math.random()).slice(0, 12),
+				ts: Date.now(),
+				title,
+				type: q.type,
+				options: q.options.slice(0, 400),
+				answer: res.answer,
+				reason: res.reason || '',
+				model: modelLabel,
+				category: categorize(title),
+				verdict: null
+			};
+			if (ctx?.waitUntil) ctx.waitUntil(appendLog(env, entry));
+			else await appendLog(env, entry);
+		}
+
+		if (cache && ctx?.waitUntil) {
+			ctx.waitUntil(
+				cache.put(
+					new Request('https://cache.internal/last-request'),
+					new Response(
+						JSON.stringify({ time: new Date().toISOString(), kind: 'search', title, type: q.type, answer: res.answer, msg: res.msg, model: modelLabel }),
+						{ headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'max-age=3600' } }
+					)
+				)
+			);
+		}
+		return json(res, 200, cors);
+	} catch (e) {
+		return json({ code: 0, msg: 'AI 题库出错：' + e.message }, 200, cors);
+	}
+}

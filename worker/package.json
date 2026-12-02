@@ -1,0 +1,17 @@
+{
+	"name": "ocs-ai-answerer-worker",
+	"version": "1.0.0",
+	"private": true,
+	"type": "module",
+	"description": "为 OCS 网课助手开发的 AI 题库（Cloudflare Worker 版）",
+	"license": "MIT",
+	"scripts": {
+		"dev": "wrangler dev",
+		"deploy": "wrangler deploy",
+		"test": "node test-local.mjs",
+		"build:page": "node scripts/build-page.mjs"
+	},
+	"devDependencies": {
+		"wrangler": "^4.0.0"
+	}
+}

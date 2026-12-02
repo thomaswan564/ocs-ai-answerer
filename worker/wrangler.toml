@@ -1,0 +1,35 @@
+name = "ocs-ai-answerer"
+main = "src/index.js"
+compatibility_date = "2026-01-01"
+
+# 可选：自定义域名（必须写在 [vars] 之前，否则会被当成环境变量）
+# routes = [
+#   { pattern = "ai.example.com", custom_domain = true }
+# ]
+
+# Cloudflare Workers AI：免费额度，不需要外部 API Key
+[ai]
+binding = "AI"
+
+# 用于保存控制台设置、答题记录（先执行 `wrangler kv namespace create OCS_SETTINGS` 再填 id）
+[[kv_namespaces]]
+binding = "OCS_SETTINGS"
+id = "REPLACE_WITH_YOUR_KV_NAMESPACE_ID"
+
+[vars]
+# 你自己的 OpenAI 兼容 API（可选；在控制台填了 API Key 后才会用到）
+AI_BASE_URL = "https://api.deepseek.com"
+AI_MODEL = "deepseek-chat"
+
+# 免费模型：主模型 / 二次确认 / 仲裁 / 失败回退
+CF_MODEL = "@cf/qwen/qwen3.8-27b"
+CF_MODEL_FALLBACK = "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
+CF_MODEL_2 = "@cf/mistralai/mistral-small-3.1-24b-instruct"
+CF_MODEL_3 = "@cf/openai/gpt-oss-20b"
+
+# 默认参数（控制台保存后会覆盖这些值）
+CONSENSUS = "0"
+CONSENSUS_THRESHOLD = "0.75"
+ANSWER_FORMAT = "letter"
+JSON_MODE = "1"
+MAX_TOKENS = "512"

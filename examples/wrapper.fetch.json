@@ -1,0 +1,17 @@
+[
+  {
+    "name": "AI 题库（自建·fetch）",
+    "homepage": "https://your-worker.example.com/health",
+    "url": "https://your-worker.example.com/api/YOUR_ACCESS_TOKEN/search",
+    "method": "post",
+    "contentType": "json",
+    "type": "fetch",
+    "headers": { "Content-Type": "application/json" },
+    "data": {
+      "title": "${title}",
+      "type": "${type}",
+      "options": "${options}"
+    },
+    "handler": "return (res) => { if (typeof res === 'string') { try { res = JSON.parse(res); } catch (e) { return ['AI题库返回非JSON：' + String(res).slice(0, 80), undefined]; } } if (!res) return undefined; if (res.code === 1 && res.answer) return [res.question || undefined, res.answer]; return [res.msg || 'AI题库请求失败', undefined]; };"
+  }
+]

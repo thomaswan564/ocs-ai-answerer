@@ -1,0 +1,13 @@
+{
+	"provider": "deepseek",
+	"baseURL": "https://api.deepseek.com",
+	"model": "deepseek-chat",
+	"apiKey": "",
+	"jsonMode": true,
+	"temperature": 0,
+	"maxTokens": 300,
+	"answerFormat": "letter",
+	"port": 8787,
+	"timeoutMs": 45000,
+	"cache": true
+}
