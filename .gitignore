@@ -5,3 +5,7 @@ node_modules/
 config.json
 cache.json
 .DS_Store
+
+# build artifacts
+dist/
+build/

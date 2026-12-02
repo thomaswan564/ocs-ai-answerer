@@ -164,7 +164,10 @@ function defaultSettings(env) {
 
 async function loadSettings(env) {
 	const base = defaultSettings(env);
-	if (!env.OCS_SETTINGS) return base;
+	if (!env.OCS_SETTINGS) {
+		const cached = await cacheGetSettings();
+		return cached ? { ...base, ...cached } : base;
+	}
 	try {
 		const raw = await env.OCS_SETTINGS.get('config');
 		if (!raw) return base;
@@ -180,7 +183,28 @@ async function saveSettings(env, patch) {
 	// 空字串表示「不修改 API Key」
 	if (patch && patch.apiKey === '') next.apiKey = current.apiKey;
 	if (env.OCS_SETTINGS) await env.OCS_SETTINGS.put('config', JSON.stringify(next));
+	else await cachePutSettings(next);
 	return next;
+}
+
+/** 沒有 KV 綁定時，用 Cache API 暫存設定（單文件上傳即可用，冷啟動後可能失效） */
+const SETTINGS_CACHE_KEY = new Request('https://cache.internal/settings-v1');
+
+async function cacheGetSettings() {
+	if (typeof caches === 'undefined') return null;
+	try {
+		const hit = await caches.default.match(SETTINGS_CACHE_KEY);
+		return hit ? await hit.json() : null;
+	} catch {
+		return null;
+	}
+}
+
+async function cachePutSettings(value) {
+	if (typeof caches === 'undefined') return;
+	try {
+		await caches.default.put(SETTINGS_CACHE_KEY, new Response(JSON.stringify(value), { headers: { 'Cache-Control': 'max-age=2592000' } }));
+	} catch {}
 }
 
 /** 設定指紋：換模型 / 換提示詞 / 改參數 -> 快取自動失效 */

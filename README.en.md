@@ -29,6 +29,20 @@ OCS userscript (course page)
    {"code":1,"answer":"B"}  →  handler  →  [question, answer]
 ```
 
+## Download (v1.0.0)
+
+Just want it working? Grab a release archive:
+
+| Build | Best for | Asset |
+| --- | --- | --- |
+| **Local (Windows x64)** | Double-click an exe, browser console, PC must stay on | `ocs-ai-answerer-local-v1.0.0-win-x64.zip` |
+| **Worker (always online)** | Paste once in the Cloudflare dashboard, runs 24/7 | `ocs-ai-answerer-worker-v1.0.0.zip` |
+
+Releases: <https://github.com/thomaswan564/ocs-ai-answerer/releases>
+
+- The local archive bundles `node.exe`, so **no Node.js installation is needed** — just run `OCS-AI-Answerer.exe`.
+- The Worker archive contains a **single-file** `ocs-ai-answerer.worker.js` plus step-by-step notes.
+
 ## Features
 
 - **Two deployments** — Cloudflare Worker (free tier, no PC required) or local Node (zero dependencies, double-click to run).
