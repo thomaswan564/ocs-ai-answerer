@@ -305,5 +305,30 @@ console.log('12) 判断题 / 无字母选项');
 	check('無字母多選回文字串', m1.code === 1 && m1.answer === '甲#丙', JSON.stringify(m1));
 }
 
+console.log('13) 选项挤在一行（真实案例）');
+{
+	// 案例 1：一行空格分隔、无字母 ——「肉类 电子产品 水果刀 化妆品」
+	const envA = makeEnv({
+		AI: { async run() { return { choices: [{ message: { content: '{"letters":["A","C"],"text":"","reason":"多选"}' } }] }; } }
+	});
+	const a = await (await post('/search', {
+		title: '请选择禁止托运行李物品：（ ）',
+		type: 'multiple',
+		options: '肉类 电子产品 水果刀 化妆品'
+	}, envA)).json();
+	check('空格分隔的选项被拆成 4 项', a.code === 1 && a.answer === '肉类#水果刀', JSON.stringify(a));
+
+	// 案例 2：一行里带字母 ——「A.选院系 B.跨专业选课 C.选老师 D.跨年级选课」
+	const envB = makeEnv({
+		AI: { async run() { return { choices: [{ message: { content: '{"letters":["A","B","D"],"text":"","reason":"多选"}' } }] }; } }
+	});
+	const b = await (await post('/search', {
+		title: '学生可以：',
+		type: 'multiple',
+		options: 'A.选院系 B.跨专业选课 C.选老师 D.跨年级选课'
+	}, envB)).json();
+	check('一行字母前缀被拆成 4 项并回字母', b.code === 1 && b.answer === 'A#B#D', JSON.stringify(b));
+}
+
 console.log(`\n結果：${pass} 通過 / ${fail} 失敗`);
 process.exit(fail ? 1 : 0);

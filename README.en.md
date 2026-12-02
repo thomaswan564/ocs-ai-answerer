@@ -29,14 +29,14 @@ OCS userscript (course page)
    {"code":1,"answer":"B"}  →  handler  →  [question, answer]
 ```
 
-## Download (v1.0.1)
+## Download (v1.0.2)
 
 Just want it working? Grab a release archive:
 
 | Build | Best for | Asset |
 | --- | --- | --- |
-| **Local (Windows x64)** | Double-click an exe, browser console, PC must stay on | `ocs-ai-answerer-local-v1.0.1-win-x64.zip` |
-| **Worker (always online)** | Paste once in the Cloudflare dashboard, runs 24/7 | `ocs-ai-answerer-worker-v1.0.1.zip` |
+| **Local (Windows x64)** | Double-click an exe, browser console, PC must stay on | `ocs-ai-answerer-local-v1.0.2-win-x64.zip` |
+| **Worker (always online)** | Paste once in the Cloudflare dashboard, runs 24/7 | `ocs-ai-answerer-worker-v1.0.2.zip` |
 
 Releases: <https://github.com/thomaswan564/ocs-ai-answerer/releases>
 

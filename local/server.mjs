@@ -123,11 +123,38 @@ function cleanTitle(title) {
 		.trim();
 }
 
-function parseOptions(options) {
-	const lines = String(options || '')
+/** 把一行里的多个选项拆开（页面把选项渲染成一行时很常见） */
+function splitOptionLines(raw) {
+	let lines = String(raw || '')
+		.replace(/\r/g, '')
 		.split('\n')
 		.map((s) => s.trim())
 		.filter(Boolean);
+
+	if (lines.length === 1) {
+		const line = lines[0];
+		if (/[A-Za-z]\s*[.、．:：)）]/.test(line)) {
+			const parts = line
+				.split(/(?=[A-Za-z]\s*[.、．:：)）])/)
+				.map((s) => s.trim())
+				.filter(Boolean);
+			if (parts.length > 1) lines = parts;
+		}
+		if (lines.length === 1) {
+			const byMultiSpace = line.split(/\s{2,}|\t/).map((s) => s.trim()).filter(Boolean);
+			if (byMultiSpace.length > 1) {
+				lines = byMultiSpace;
+			} else {
+				const chunks = line.split(/\s+/).map((s) => s.trim()).filter(Boolean);
+				if (chunks.length > 1 && chunks.every((s) => s.length <= 12)) lines = chunks;
+			}
+		}
+	}
+	return lines;
+}
+
+function parseOptions(options) {
+	const lines = splitOptionLines(options).filter(Boolean);
 	const map = {};
 	for (const line of lines) {
 		const m = line.match(/^([A-Za-z])\s*[.、．:：)）]\s*(.*)$/);
@@ -260,8 +287,11 @@ async function askModel(q, force = false) {
 	} catch {
 		throw new Error(`AI 返回非 JSON：${text.slice(0, 160)}`);
 	}
-	const parsed = extractJson(data?.choices?.[0]?.message?.content);
-	if (!parsed) throw new Error('无法解析模型输出');
+	// 推理型模型可能只给 reasoning_content
+	const msg = data?.choices?.[0]?.message;
+	const content = msg?.content || msg?.reasoning_content || '';
+	const parsed = extractJson(content);
+	if (!parsed) throw new Error('无法解析模型输出：' + String(content).slice(0, 120));
 	return parsed;
 }
 
@@ -475,7 +505,7 @@ const server = http.createServer(async (req, res) => {
 			type: String(params.type || '').trim(),
 			options: typeof params.options === 'string' ? params.options : JSON.stringify(params.options ?? '')
 		};
-		const key = cacheKeyOf(['v2', config.answerFormat, title, q.type, q.options].join('|'));
+		const key = cacheKeyOf(['v3', config.answerFormat, title, q.type, q.options].join('|'));
 		if (config.cache && cache[key]) {
 			return sendJson(res, 200, { code: 1, question: rawTitle, answer: cache[key], cached: true });
 		}

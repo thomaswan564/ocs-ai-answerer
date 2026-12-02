@@ -95,11 +95,41 @@ function cleanTitle(title) {
 		.trim();
 }
 
-function parseOptions(options) {
-	const lines = String(options || '')
+/** 把一行里的多个选项拆开（页面把选项渲染成一行时很常见） */
+function splitOptionLines(raw) {
+	let lines = String(raw || '')
+		.replace(/\r/g, '')
 		.split('\n')
 		.map((s) => s.trim())
 		.filter(Boolean);
+
+	if (lines.length === 1) {
+		const line = lines[0];
+		// 形如 "A.甲 B.乙 C.丙 D.丁"（字母前缀连在一行）
+		if (/[A-Za-z]\s*[.、．:：)）]/.test(line)) {
+			const parts = line
+				.split(/(?=[A-Za-z]\s*[.、．:：)）])/)
+				.map((s) => s.trim())
+				.filter(Boolean);
+			if (parts.length > 1) lines = parts;
+		}
+		// 形如 "肉类 电子产品 水果刀 化妆品"（无字母、空格分隔）
+		if (lines.length === 1) {
+			const byMultiSpace = line.split(/\s{2,}|\t/).map((s) => s.trim()).filter(Boolean);
+			if (byMultiSpace.length > 1) {
+				lines = byMultiSpace;
+			} else {
+				const chunks = line.split(/\s+/).map((s) => s.trim()).filter(Boolean);
+				// 每段都很短（中文选项常见）才认为是多个选项，避免误拆长句子
+				if (chunks.length > 1 && chunks.every((s) => s.length <= 12)) lines = chunks;
+			}
+		}
+	}
+	return lines;
+}
+
+function parseOptions(options) {
+	const lines = splitOptionLines(options).filter(Boolean);
 	const map = {};
 	for (const line of lines) {
 		const m = line.match(/^([A-Za-z])\s*[.、．:：)）]\s*(.*)$/);
@@ -347,14 +377,15 @@ async function askRaw(settings, messages, { maxTokens = 700, temperature = 0.3 }
 	return text;
 }
 
-async function runExternalAI(settings, q) {
+async function runExternalAI(settings, q, opts = {}) {
 	const apiKey = settings.apiKey;
 	if (!apiKey) throw new Error('未配置 API Key');
 	const baseURL = String(settings.baseURL || 'https://api.deepseek.com').replace(/\/+$/, '');
+	const maxTokens = Number(opts.maxTokens || settings.maxTokens || 512);
 	const body = {
 		model: settings.extModel || 'deepseek-chat',
 		temperature: Number(settings.temperature ?? 0),
-		max_tokens: Number(settings.maxTokens || 512),
+		max_tokens: maxTokens,
 		messages: buildMessages(settings, q)
 	};
 	if (settings.jsonMode) body.response_format = { type: 'json_object' };
@@ -380,8 +411,16 @@ async function runExternalAI(settings, q) {
 	} catch {
 		throw new Error(`AI 返回非 JSON：${text.slice(0, 200)}`);
 	}
-	const parsed = extractJson(data?.choices?.[0]?.message?.content);
-	if (!parsed) throw new Error(`无法解析模型输出：${String(data?.choices?.[0]?.message?.content).slice(0, 200)}`);
+	// 推理型模型（如 deepseek 的 thinking 模式）可能只给 reasoning_content
+	const choice = data?.choices?.[0];
+	const message = choice?.message;
+	const content = message?.content || message?.reasoning_content || '';
+	const parsed = extractJson(content);
+	// 推理过程把 token 用光（finish_reason=length）→ 加大预算重试一次
+	if (!parsed && !opts.retried && choice?.finish_reason === 'length') {
+		return runExternalAI(settings, q, { maxTokens: Math.min(4096, maxTokens * 4), retried: true });
+	}
+	if (!parsed) throw new Error(`无法解析模型输出：${String(content).slice(0, 200)}`);
 	return parsed;
 }
 
@@ -683,7 +722,7 @@ async function answerOne(settings, q, { useCache, cache, ctx }) {
 	const format = settings.answerFormat || 'letter';
 	// v6：快取鍵只用「題目 + 題型 + 設定指紋」，選項換位/微調措辭都能命中；
 	//     命中後再用「選項覆蓋率 + 文字相似度」校驗，避免不同題目撞鍵。
-	const cacheKey = new Request(`https://cache.internal/answer/v7/${hash([normText(title), type, sig].join('|'))}`, { method: 'GET' });
+	const cacheKey = new Request(`https://cache.internal/answer/v8/${hash([normText(title), type, sig].join('|'))}`, { method: 'GET' });
 
 	if (useCache && settings.cache && cache) {
 		const hit = await cache.match(cacheKey);
