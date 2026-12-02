@@ -1,5 +1,7 @@
 # OCS AI 题库（ocs-ai-answerer）
 
+**中文** | [English](README.en.md)
+
 > **为 [OCS 网课助手](https://ocsjs.com) 开发的第三方 AI 题库**，遵循 OCS 的 `AnswererWrapper` 题库配置规范。
 > 与 OCS 官方无隶属关系，仅作为社区扩展使用。
 
