@@ -1,57 +1,58 @@
 # Worker 版（Cloudflare）
 
-为 **OCS 网课助手** 提供问答服务的 Cloudflare Worker：`/search` 接收 OCS 传来的题目，调用 Workers AI 或你自己的 API，返回 OCS 需要的答案格式。
+為 **OCS 網課助手** 提供問答服務的 Cloudflare Worker：`/search` 接收 OCS 傳來的題目，呼叫 Workers AI 或你自己的 API，回傳 OCS 所需的答案格式。
 
 ## 部署
 
 ```bash
-npm install -g wrangler            # 或 npx wrangler@4
+npm install -g wrangler            # 或使用 npx wrangler@4
 wrangler login
 
-wrangler kv namespace create OCS_SETTINGS   # 记下 id
-# 把 id 填进 wrangler.toml
-wrangler secret put ACCESS_TOKEN            # 自定义访问密码（强烈建议）
+wrangler kv namespace create OCS_SETTINGS   # 記下輸出的 id
+# 將 id 填入 wrangler.toml
+wrangler secret put ACCESS_TOKEN            # 自訂存取密碼（強烈建議）
 wrangler deploy
 ```
 
-部署完成后：
+部署完成後：
 
-- 控制台：`https://<你的域名>/?token=<ACCESS_TOKEN>`
-- 健康检查：`https://<你的域名>/health`
+- 控制台：`https://<你的網域>/?token=<ACCESS_TOKEN>`
+- 健康檢查：`https://<你的網域>/health`
 
-## 本地开发
+## 本機開發
 
 ```bash
-node test-local.mjs      # 38 项逻辑测试（不联网、不需要 Cloudflare 账号）
-wrangler dev             # 本地起一个 Worker（Workers AI 在本地是模拟的）
+node test-local.mjs      # 57 項邏輯測試（不連網、毋須 Cloudflare 帳號）
+wrangler dev             # 於本機啟動 Worker（Workers AI 在本機為模擬）
 ```
 
-## 修改控制台页面
+## 修改控制台頁面
 
-控制台页面的源文件是 `src/admin.src.html`，Worker 实际引用的是生成的 `src/admin.page.js`：
+控制台頁面的原始檔為 `src/admin.src.html`，Worker 實際引用的是產生出來的 `src/admin.page.js`：
 
 ```bash
 node scripts/build-page.mjs
 ```
 
-## 主要文件
+## 主要檔案
 
-| 文件 | 说明 |
+| 檔案 | 說明 |
 | --- | --- |
-| `src/index.js` | Worker 全部逻辑：路由、设置、模型调用、缓存、答题记录 |
-| `src/admin.src.html` | 控制台页面（含题库配置生成、错题本、试答） |
-| `test-local.mjs` | 纯本机测试，覆盖路由/鉴权/缓存/乱序/投票/错题本/保底答案 |
-| `wrangler.toml` | 路由、AI 绑定、KV、默认参数 |
+| `src/index.js` | Worker 全部邏輯：路由、設定、模型呼叫、快取、答題紀錄 |
+| `src/admin.src.html` | 控制台頁面（含題庫設定產生、錯題簿、試答、KV 用量） |
+| `test-local.mjs` | 純本機測試，涵蓋路由／鑑權／快取／選項亂序／投票／錯題簿／後備答案 |
+| `wrangler.toml` | 路由、AI 綁定、KV、預設參數、定時清理 |
 
-## 环境变量
+## 環境變數
 
-| 变量 | 说明 |
+| 變數 | 說明 |
 | --- | --- |
-| `ACCESS_TOKEN`（secret） | 访问密码；所有写操作与 `/api/<token>/search` 都需要 |
-| `AI_API_KEY`（secret，可选） | 填了就优先走 `AI_BASE_URL` 的外部 API |
-| `AI_BASE_URL` / `AI_MODEL` | 外部 OpenAI 兼容接口 |
-| `CF_MODEL` / `CF_MODEL_FALLBACK` / `CF_MODEL_2` / `CF_MODEL_3` | Workers AI 模型 |
-| `ANSWER_FORMAT` | `letter`（回字母）或 `text`（回选项文字） |
-| `MAX_TOKENS` / `CONSENSUS` / `CONSENSUS_THRESHOLD` | 生成参数 |
+| `ACCESS_TOKEN`（secret） | 存取密碼；所有寫入操作及 `/api/<token>/search` 均須帶上 |
+| `AI_API_KEY`（secret，可選） | 填寫後優先使用 `AI_BASE_URL` 的外部 API |
+| `AI_BASE_URL`／`AI_MODEL` | 外部 OpenAI 相容介面 |
+| `CF_MODEL`／`CF_MODEL_FALLBACK`／`CF_MODEL_2`／`CF_MODEL_3` | Workers AI 模型 |
+| `ANSWER_FORMAT` | `letter`（回字母）或 `text`（回選項文字） |
+| `MAX_TOKENS`／`CONSENSUS`／`CONSENSUS_THRESHOLD` | 生成參數 |
+| `CF_ACCOUNT_ID`／`CF_ANALYTICS_TOKEN`（可選） | 用於查詢 Workers AI 當日 Neurons 用量 |
 
-> 这些值只是默认值；在控制台保存设置后会存进 KV 并优先生效。
+> 以上僅為預設值；於控制台儲存設定後會寫入 KV 並優先生效。

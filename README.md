@@ -1,97 +1,97 @@
-# OCS AI 题库（ocs-ai-answerer）
+# OCS AI 題庫（ocs-ai-answerer）
 
-**中文** | [English](README.en.md)
+**繁體中文** | [English](README.en.md)
 
-> **为 [OCS 网课助手](https://ocsjs.com) 开发的第三方 AI 题库**，遵循 OCS 的 `AnswererWrapper` 题库配置规范。
-> 与 OCS 官方无隶属关系，仅作为社区扩展使用。
+> **為 [OCS 網課助手](https://ocsjs.com) 開發的第三方 AI 題庫**，依循 OCS 的 `AnswererWrapper` 題庫設定規格。
+> 與 OCS 官方並無隸屬關係，僅屬社群擴充。
 
-把「每道题都问 AI」做成一个可自托管的题库：支持 Cloudflare Worker（免开机）和本地 Node 两种部署方式，
-带网页控制台（选模型 / 改提示词 / 填自己的 API Key / 错题本），一行配置接进 OCS。
+把「每一題都問 AI」做成一個可自行架設的題庫：支援 Cloudflare Worker（免開機）與本機 Node 兩種部署方式，
+內建網頁控制台（選擇模型／修改提示詞／填寫自家 API Key／錯題簿），一行設定即可接入 OCS。
 
 ```
-OCS 脚本（网课页面）
+OCS 腳本（網課頁面）
    │  POST /api/<token>/search  { title, type, options }
    ▼
 ┌─────────────────────────────┐
-│  Worker / 本地 Node 服务     │
-│  ├─ 提示词组装              │
-│  ├─ 模型调用（CF / DeepSeek）│
-│  ├─ 答案归一化 + 语义缓存    │
-│  └─ 答题记录 / 错题本        │
+│  Worker／本機 Node 服務      │
+│  ├─ 提示詞組裝              │
+│  ├─ 模型呼叫（CF／DeepSeek） │
+│  ├─ 答案正規化 + 語意快取    │
+│  └─ 答題紀錄／錯題簿         │
 └─────────────┬───────────────┘
               │ HTTPS
               ▼
    Cloudflare Workers AI / DeepSeek / OpenAI / Ollama ...
               │
               ▼
-   {"code":1,"answer":"B"}  →  handler  →  [题目, 答案]
+   {"code":1,"answer":"B"}  →  handler  →  [題目, 答案]
 ```
 
-## 下载（v1.0.5）
+## 下載（v1.0.6）
 
-不想折腾？直接下压缩包，解压即用：
+想省點功夫？直接下載壓縮檔，解壓即用：
 
-| 版本 | 适合谁 | 资产 |
+| 版本 | 適合對象 | 附件 |
 | --- | --- | --- |
-| **本地版（Windows x64）** | 双击 exe 就能用，浏览器控制台，电脑要开着 | `ocs-ai-answerer-local-v1.0.5-win-x64.zip` |
-| **Worker 版（免开机）** | 在 Cloudflare 网页里粘贴一次，24 小时在线 | `ocs-ai-answerer-worker-v1.0.5.zip` |
+| **本機版（Windows x64）** | 雙擊 exe 即可使用，瀏覽器控制台，電腦須保持開機 | `ocs-ai-answerer-local-v1.0.6-win-x64.zip` |
+| **Worker 版（免開機）** | 在 Cloudflare 網頁貼上一次，24 小時運作 | `ocs-ai-answerer-worker-v1.0.6.zip` |
 
-下载地址：<https://github.com/thomaswan564/ocs-ai-answerer/releases>
+下載網址：<https://github.com/thomaswan564/ocs-ai-answerer/releases>
 
-- 本地版压缩包内含 `node.exe`，**不需要另外安装 Node**；双击 `OCS-AI-Answerer.exe` 即可。
-- Worker 版压缩包内含**单文件** `ocs-ai-answerer.worker.js` 与图文步骤，Cloudflare Dashboard 里粘贴 → Deploy → 打开控制台。
+- 本機版壓縮檔已內附 `node.exe`，**毋須另行安裝 Node**；雙擊 `OCS-AI-Answerer.exe` 即可。
+- Worker 版壓縮檔內含**單一檔案** `ocs-ai-answerer.worker.js` 及圖文步驟，於 Cloudflare Dashboard 貼上 → Deploy → 開啟控制台。
 
-## 特性
+## 特色
 
-- **两种部署**：Cloudflare Worker（免费额度、无需开机）或本地 Node（零依赖，双击即跑）。
-- **双模型通道**：默认用 Cloudflare Workers AI（免费额度，不需要 API Key）；也可填自己的 OpenAI 兼容 API（DeepSeek / OpenAI / 硅基流动 / 本地 Ollama）。
-- **网页控制台**：选模型、改提示词、调参数、试答、一键复制题库配置、错题本统计。
-- **答案格式适配 OCS**：单选回字母、多选自动用 `#` 串接、填空题回文本。
-- **选项乱序 / 措辞微调**：缓存按「答案文字」存，选型换位、`氧气` → `氧气（O2）` 都能正确映射。
-- **绝不空手**：模型交白卷时强制重问一次，仍失败则给保底答案并标注。
-- **多模型投票**（可选）：并行调用多个模型，多数决。
-- **错题本**：自动记录每题答案，手动标记对错后按「学科 / 题型」统计错误率，并能生成提示词改进建议。
+- **兩種部署**：Cloudflare Worker（免費額度、免開機）或本機 Node（零依賴，雙擊即跑）。
+- **雙模型通道**：預設使用 Cloudflare Workers AI（免費額度，毋須 API Key）；亦可填寫自家的 OpenAI 相容 API（DeepSeek／OpenAI／硅基流動／本機 Ollama）。
+- **網頁控制台**：選擇模型、修改提示詞、調整參數、試答、一鍵複製題庫設定、錯題簿統計。
+- **答案格式配合 OCS**：單選回字母、多選自動以 `#` 串接、填空題回文字；亦可切換為「回選項原文」，配合 OCS 以文字精確比對的機制。
+- **選項次序調換／措辭微調**：快取按「答案文字」儲存，選項換位、`氧氣` → `氧氣（O2）` 均能正確對應。
+- **絕不交白卷**：模型交白卷時強制重問一次，仍然失敗則給予後備答案並加以標註。
+- **多模型投票**（可選）：並行呼叫多個模型，以多數決。
+- **錯題簿**：自動記錄每題答案，手動標記對錯後按「學科／題型」統計錯誤率，並可產生提示詞改良建議。
 
-## 快速开始
+## 快速開始
 
-### 方式一：Cloudflare Worker（推荐，免开机）
+### 方法一：Cloudflare Worker（推薦，免開機）
 
 ```bash
 cd worker
-npm install -g wrangler        # 或直接用 npx wrangler@4
+npm install -g wrangler        # 或直接使用 npx wrangler@4
 wrangler login
 
-# 建一个 KV 用来存设置与错题本
+# 建立 KV，用以儲存設定與錯題簿
 wrangler kv namespace create OCS_SETTINGS
-# 把输出的 id 填进 wrangler.toml 的 kv_namespaces.id
+# 將輸出的 id 填入 wrangler.toml 的 kv_namespaces.id
 
-# 设访问密码（强烈建议）
+# 設定存取密碼（強烈建議）
 wrangler secret put ACCESS_TOKEN
 
 wrangler deploy
 ```
 
-部署后打开 `https://<你的域名或 workers.dev>/?token=<ACCESS_TOKEN>` 进入控制台，
-在「题库配置」卡片里选择 **GM_xmlhttpRequest** → 复制 → 粘贴到 OCS。详见 [docs/ocs-integration.md](docs/ocs-integration.md)。
+部署後開啟 `https://<你的網域或 workers.dev>/?token=<ACCESS_TOKEN>` 進入控制台，
+在「題庫設定」卡片中選擇 **GM_xmlhttpRequest** → 複製 → 貼上至 OCS。詳見 [docs/ocs-integration.md](docs/ocs-integration.md)。
 
-### 方式二：本地 Node（零依赖，Node 18+）
+### 方法二：本機 Node（零依賴，Node 18+）
 
 ```bash
 cd local
-cp config.example.json config.json   # 填 apiKey（也可以先用 "provider": "mock" 试跑）
+cp config.example.json config.json   # 填寫 apiKey（亦可先以 "provider": "mock" 試跑）
 node server.mjs
 ```
 
-把 `local/wrapper.local.json` 里的地址贴进 OCS 题库配置即可。
+將 `local/wrapper.local.json` 內的網址貼進 OCS 題庫設定即可。
 
-## 在 OCS 中配置（关键）
+## 在 OCS 中設定（關鍵）
 
-OCS 的题库配置是一个 `AnswererWrapper` 数组，**推荐 `type: "GM_xmlhttpRequest"`**（浏览器 `fetch` 常被 CORS / CSP / 脚本白名单拦截）：
+OCS 的題庫設定是一個 `AnswererWrapper` 陣列，**建議使用 `type: "GM_xmlhttpRequest"`**（瀏覽器 `fetch` 常被 CORS／CSP／腳本白名單攔截）：
 
 ```json
 [
   {
-    "name": "AI 题库（自建）",
+    "name": "AI 題庫（自建）",
     "homepage": "https://your-worker.example.com/health",
     "url": "https://your-worker.example.com/api/YOUR_ACCESS_TOKEN/search",
     "method": "post",
@@ -99,78 +99,83 @@ OCS 的题库配置是一个 `AnswererWrapper` 数组，**推荐 `type: "GM_xmlh
     "type": "GM_xmlhttpRequest",
     "headers": { "Content-Type": "application/json" },
     "data": { "title": "${title}", "type": "${type}", "options": "${options}" },
-    "handler": "return (res) => { if (typeof res === 'string') { try { res = JSON.parse(res); } catch (e) { return ['AI题库返回非JSON：' + String(res).slice(0, 80), undefined]; } } if (!res) return undefined; if (res.code === 1 && res.answer) return [res.question || undefined, res.answer]; return [res.msg || 'AI题库请求失败', undefined]; };"
+    "handler": "return (res) => { if (typeof res === 'string') { try { res = JSON.parse(res); } catch (e) { return ['AI題庫回傳非 JSON：' + String(res).slice(0, 80), undefined]; } } if (!res) return undefined; if (res.code === 1 && res.answer) return [res.question || undefined, res.answer]; return [res.msg || 'AI 題庫請求失敗', undefined]; };"
   }
 ]
 ```
 
-粘贴位置：`用户脚本 → OCS 脚本 → 设置 → 答题 → 题库配置`。
-首次请求若弹出「是否允许跨域」，请勾选「总是允许」。
+貼上位置：`用戶腳本 → OCS 腳本 → 設定 → 答題 → 題庫設定`。
+首次請求若彈出「是否允許跨域」，請勾選「總是允許」。
 
-完整说明与排错见 [docs/ocs-integration.md](docs/ocs-integration.md) 和 [docs/troubleshooting.md](docs/troubleshooting.md)。
+完整說明與疑難排解見 [docs/ocs-integration.md](docs/ocs-integration.md) 及 [docs/troubleshooting.md](docs/troubleshooting.md)。
 
-## 目录结构
+## 目錄結構
 
 ```
 ocs-ai-answerer/
-├── worker/                 # Cloudflare Worker（含网页控制台）
+├── worker/                 # Cloudflare Worker（含網頁控制台）
 │   ├── src/index.js        # Worker 入口：/search /health /last /api/*
-│   ├── src/admin.src.html  # 控制台页面源文件
-│   ├── src/admin.page.js   # 由 admin.src.html 生成（已提交，开箱可用）
+│   ├── src/admin.src.html  # 控制台頁面原始檔
+│   ├── src/admin.page.js   # 由 admin.src.html 產生（已提交，開箱可用）
 │   ├── scripts/build-page.mjs
-│   ├── test-local.mjs      # 38 项纯本机逻辑测试（无需账号）
+│   ├── test-local.mjs      # 57 項純本機邏輯測試（毋須帳號）
 │   └── wrangler.toml
-├── local/                  # 本地 Node 版本（零依赖）
+├── local/                  # 本機 Node 版本（零依賴）
 │   ├── server.mjs
 │   ├── config.example.json
 │   ├── start.cmd
 │   └── test-handler.mjs
-├── examples/               # 可直接粘贴的题库配置样例
-└── docs/                   # 接入与排错文档
+├── examples/               # 可直接貼上的題庫設定樣本
+└── docs/                   # 接入與疑難排解文件
 ```
 
-## 控制台能做什么
+## 控制台功能
 
-| 区块 | 功能 |
+| 區塊 | 功能 |
 | --- | --- |
-| 模型来源 | Cloudflare 免费模型 / 自己的 OpenAI 兼容 API（含 Key 输入，只存服务端） |
-| 生成参数 | max_tokens、temperature、答案格式（字母 / 文字）、二次确认、缓存开关 |
-| 多模型投票 | 并行调用多个模型，多数决，平票取首个 |
-| 提示词 | 可视化编辑 System Prompt 与 User Template（`{{title}}` `{{optionsBlock}}` `{{typeText}}` `{{type}}`） |
-| 试答 | 用当前设置跑一题，立刻看到答案、耗时、模型 |
-| 题库配置 | 按当前域名 + token 自动生成可复制的 AnswererWrapper JSON |
-| 答题记录 / 错题本 | 自动记录、手动标 ✓/✗、按学科/题型统计错误率、生成提示词建议 |
+| 模型來源 | Cloudflare 免費模型／自家 OpenAI 相容 API（含 Key 輸入，僅存於伺服器端） |
+| 生成參數 | max_tokens、temperature、答案格式（字母／文字）、二次確認、快取開關 |
+| 多模型投票 | 並行呼叫多個模型，以多數決；同票取首個 |
+| 提示詞 | 視覺化編輯 System Prompt 與 User Template（`{{title}}` `{{optionsBlock}}` `{{typeText}}` `{{type}}`） |
+| 試答 | 以現行設定跑一題，即時顯示答案、耗時、所用模型 |
+| 題庫設定 | 按目前網域及 token 自動產生可複製的 AnswererWrapper JSON |
+| KV 用量 · 清理 | 顯示今日寫入、儲存用量，可一鍵清理並設定自動清理 |
+| Workers AI 免費額度 | 顯示今日已用／剩餘 Neurons（須填 Cloudflare 帳號 ID 與 Analytics Token） |
+| 答題紀錄／錯題簿 | 自動記錄、手動標 ✓/✗、按學科／題型統計錯誤率、產生提示詞建議 |
 
-## 接口
+## 介面
 
-| 方法 | 路径 | 说明 |
+| 方法 | 路徑 | 說明 |
 | --- | --- | --- |
-| `POST` | `/api/<token>/search` | 搜题（OCS 调用）；也支持 `/search` + `x-access-token` 头 |
-| `GET` | `/health` | 健康检查 |
-| `GET` | `/last` | 最近一次收到的请求（排查用） |
-| `GET` | `/api/settings` | 读取设置（需 token） |
-| `POST` | `/api/settings` | 保存设置（需 token） |
-| `POST` | `/api/test` | 试答一题（需 token，不走缓存） |
-| `GET` | `/api/log` | 答题记录与统计（需 token） |
-| `POST` | `/api/log/mark` | 标记对错（需 token） |
-| `POST` | `/api/log/delete` | 删除一条记录（需 token） |
-| `POST` | `/api/suggest` | 根据错题生成提示词建议（需 token） |
+| `POST` | `/api/<token>/search` | 搜題（由 OCS 呼叫）；亦支援 `/search` 加 `x-access-token` 標頭 |
+| `GET` | `/health` | 健康檢查 |
+| `GET` | `/last` | 最近一次收到的請求（疑難排解用） |
+| `GET` | `/api/settings` | 讀取設定（需 token） |
+| `POST` | `/api/settings` | 儲存設定（需 token） |
+| `POST` | `/api/test` | 試答一題（需 token，不經快取） |
+| `GET` | `/api/log` | 答題紀錄與統計（需 token） |
+| `POST` | `/api/log/mark` | 標記對錯（需 token） |
+| `POST` | `/api/log/delete` | 刪除一筆紀錄（需 token） |
+| `POST` | `/api/suggest` | 依錯題產生提示詞建議（需 token） |
+| `GET` | `/api/kv/stats` | KV 用量統計（需 token） |
+| `POST` | `/api/kv/clear` | 清理 KV 紀錄或快照（需 token） |
+| `GET` | `/api/ai/usage` | Workers AI 今日用量與剩餘額度（需 token） |
 
-## 开发与测试
+## 開發與測試
 
 ```bash
 cd worker
-node test-local.mjs          # 38 项测试，全部在本地跑，不联网
-node scripts/build-page.mjs   # 改了 admin.src.html 后重新生成 admin.page.js
+node test-local.mjs           # 57 項測試，全部在本機執行，不連網
+node scripts/build-page.mjs   # 修改 admin.src.html 後重新產生 admin.page.js
 ```
 
-## 声明
+## 聲明
 
-- 本项目是**为 OCS 网课助手开发的第三方题库实现**，使用 OCS 公开的 `AnswererWrapper` 规范；
-  与 OCS 官方（[ocsjs.com](https://ocsjs.com) / [github.com/ocsjs](https://github.com/ocsjs)）无隶属或授权关系。
-- 题库内容由你选择的大模型生成，**准确性无法保证**，请自行核对；请遵守所在学校的学术规范与平台条款。
-- 因使用本工具产生的任何后果由使用者自行承担。
+- 本專案是**為 OCS 網課助手開發的第三方題庫實作**，採用 OCS 公開的 `AnswererWrapper` 規格；
+  與 OCS 官方（[ocsjs.com](https://ocsjs.com) / [github.com/ocsjs](https://github.com/ocsjs)）並無隸屬或授權關係。
+- 題庫內容由你所選的大型語言模型生成，**準確性無法保證**，請自行核對；並請遵守所屬學校的學術規範與平台條款。
+- 因使用本工具而產生的一切後果，由使用者自行承擔。
 
-## 许可
+## 授權
 
 [MIT](LICENSE) © 2026 Thomas Wan

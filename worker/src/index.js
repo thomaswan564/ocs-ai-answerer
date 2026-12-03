@@ -574,39 +574,120 @@ const AI_DAILY_NEURONS = 10000;
 
 /**
  * 通过 Cloudflare GraphQL Analytics 查询今天已用的 Neurons。
- * 不同账号可用的数据集名可能不同，这里按候选顺序尝试，返回第一个成功的。
+ * Cloudflare 没有公开「剩余额度」接口，只能用当日用量反推。
+ * 数据集名、sum 字段名在不同账号/版本上不一样，所以：
+ *   1) 先试已知候选数据集 + 常见字段名
+ *   2) 全部失败则做 schema introspection，自动找出 ai 数据集与它的用量字段再试
  */
+async function gqlQuery(token, query) {
+	try {
+		const res = await fetch('https://api.cloudflare.com/client/v4/graphql', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+			body: JSON.stringify({ query })
+		});
+		return await res.json().catch(() => null);
+	} catch (e) {
+		return { errors: [{ message: e.message }] };
+	}
+}
+
+/** 从 GraphQL type 里取出最内层的命名类型（跳过 LIST / NON_NULL 包装） */
+function deepTypeName(type) {
+	let x = type;
+	let guard = 0;
+	while (x && !x.name && guard++ < 6) x = x.ofType;
+	return x?.name || null;
+}
+
+/** 列出某个数据集 sum 里的所有字段名（用于自动发现与调试） */
+async function listMetricFields(token, typeName) {
+	const t = await gqlQuery(token, `{ __type(name: "${typeName}") { fields { name type { name kind ofType { name } } } } }`);
+	const fields = t?.data?.__type?.fields || [];
+	const sum = fields.find((f) => f.name === 'sum');
+	const sumType = deepTypeName(sum?.type);
+	if (!sumType) return { sumType: null, names: [] };
+	const s = await gqlQuery(token, `{ __type(name: "${sumType}") { fields { name } } }`);
+	return { sumType, names: (s?.data?.__type?.fields || []).map((f) => f.name) };
+}
+
+/** 取某个数据集类型的 sum 里的用量字段名（neurons / tokens / usage…） */
+async function findMetricField(token, typeName) {
+	const t = await gqlQuery(token, `{ __type(name: "${typeName}") { fields { name type { name kind ofType { name } } } } }`);
+	const fields = t?.data?.__type?.fields || [];
+	const sum = fields.find((f) => f.name === 'sum');
+	const sumType = deepTypeName(sum?.type);
+	if (!sumType) return null;
+	const s = await gqlQuery(token, `{ __type(name: "${sumType}") { fields { name } } }`);
+	const names = (s?.data?.__type?.fields || []).map((f) => f.name);
+	return names.find((n) => /neuron/i.test(n)) || names.find((n) => /token/i.test(n)) || names.find((n) => /usage/i.test(n)) || null;
+}
+
 async function queryAiNeurons(accountId, token) {
 	const now = new Date();
-	const dayStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())).toISOString();
-	const datasets = ['workersAiInferenceAdaptiveGroups', 'aiInferenceAdaptiveGroups', 'workersAiAdaptiveGroups'];
+	const iso = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())).toISOString();
+	const day = iso.slice(0, 10);
+	const filters = [`{datetime_geq: "${iso}"}`, `{date_geq: "${day}"}`];
 	let lastError = '';
 
-	for (const ds of datasets) {
-		const query = `{ viewer { accounts(filter: {accountTag: "${accountId}"}) { ${ds}(limit: 1, filter: {datetime_geq: "${dayStart}"}) { sum { neurons } } } } }`;
-		try {
-			const res = await fetch('https://api.cloudflare.com/client/v4/graphql', {
-				method: 'POST',
-				headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-				body: JSON.stringify({ query })
-			});
-			const data = await res.json().catch(() => null);
+	const debug = [];
+	const tryDataset = async (ds, metric) => {
+		for (const filter of filters) {
+			const query = `{ viewer { accounts(filter: {accountTag: "${accountId}"}) { ${ds}(limit: 1, filter: ${filter}) { sum { ${metric} } } } } }`;
+			const data = await gqlQuery(token, query);
 			if (data?.errors?.length) {
 				lastError = data.errors.map((e) => e.message).join('; ');
+				debug.push({ ds, metric, filter, error: lastError, q: query.slice(0, 300) });
 				continue;
 			}
+			debug.push({ ds, metric, filter, ok: true });
 			const groups = data?.data?.viewer?.accounts?.[0]?.[ds];
 			if (!Array.isArray(groups)) {
-				lastError = '数据集没有返回数组：' + ds;
+				lastError = `数据集 ${ds} 没有返回数组`;
 				continue;
 			}
-			const used = groups.reduce((acc, g) => acc + Number(g?.sum?.neurons || 0), 0);
-			return { used, dataset: ds };
-		} catch (e) {
-			lastError = e.message;
+			const used = groups.reduce((acc, g) => acc + Number(g?.sum?.[metric] || 0), 0);
+			return { used, dataset: ds, metric };
+		}
+		return null;
+	};
+
+	// 1) 已知候选：数据集 × 常见字段名
+	for (const ds of ['aiInferenceAdaptiveGroups', 'workersAiInferenceAdaptiveGroups']) {
+		for (const metric of ['neurons', 'totalNeurons', 'neuronCount']) {
+			const hit = await tryDataset(ds, metric);
+			if (hit) return hit;
 		}
 	}
-	return { used: null, error: '查询失败：' + (lastError || '未知错误') };
+
+	// 2) 自动发现：从 schema 里找带 ai 的数据集，并解析它的 sum 字段
+	const disc = await gqlQuery(
+		token,
+		'{ __type(name: "account") { fields { name type { name kind ofType { name kind ofType { name kind ofType { name kind } } } } } } }'
+	);
+	const aiFields = (disc?.data?.__type?.fields || []).filter((f) => /ai/i.test(f.name) && /group/i.test(f.name));
+
+	const discovered = [];
+	for (const f of aiFields.slice(0, 6)) {
+		const typeName = deepTypeName(f.type);
+		if (!typeName) continue;
+		const { sumType, names } = await listMetricFields(token, typeName);
+		discovered.push({ ds: f.name, sumType, names: names.slice(0, 8) });
+		const metric =
+			names.find((n) => /neuron/i.test(n)) || names.find((n) => /^totalTokens$/i.test(n)) || names.find((n) => /token/i.test(n)) || null;
+		if (!metric) continue;
+		const hit = await tryDataset(f.name, metric);
+		if (hit) return hit;
+		discovered[discovered.length - 1].tried = metric;
+	}
+
+	return {
+		used: null,
+		error: '查询失败：' + (lastError || '未知错误'),
+		candidates: aiFields.map((f) => f.name).slice(0, 12),
+		debug: debug.slice(-4),
+		discovered
+	};
 }
 
 const CATEGORY_RULES = [
@@ -1088,7 +1169,7 @@ async function handle(request, env, ctx) {
 		}
 
 		// 5 分钟内复用上次结果，避免频繁查询 GraphQL
-		const cacheKeyReq = new Request('https://cache.internal/ai-usage/' + accountId);
+		const cacheKeyReq = new Request('https://cache.internal/ai-usage-v8/' + accountId);
 		if (cache) {
 			const hit = await cache.match(cacheKeyReq).catch(() => null);
 			if (hit) return json(await hit.json(), 200, cors);
@@ -1098,8 +1179,11 @@ async function handle(request, env, ctx) {
 		stats.used = result.used;
 		stats.remaining = result.used == null ? null : Math.max(0, AI_DAILY_NEURONS - result.used);
 		stats.dataset = result.dataset;
+		stats.metric = result.metric;
 		stats.resetAt = new Date(Math.ceil(Date.now() / 86400000) * 86400000).toISOString();
 		if (result.error) stats.msg = result.error;
+		if (result.candidates) stats.candidates = result.candidates;
+		if (result.debug) stats.debug = result.debug;
 
 		if (cache) {
 			const p = cache

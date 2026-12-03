@@ -1,23 +1,23 @@
-# 声明 / NOTICE
+# 聲明 / NOTICE
 
-## 为 OCS 开发
+## 為 OCS 開發
 
-本项目 **ocs-ai-answerer** 是专门为 **OCS 网课助手（OCS Desktop / OCS 用户脚本）** 开发的第三方 AI 题库实现。
+本專案 **ocs-ai-answerer** 是專門為 **OCS 網課助手（OCS Desktop／OCS 用戶腳本）** 開發的第三方 AI 題庫實作。
 
-- 遵循 OCS 公开的 AnswererWrapper 题库配置规范（https://docs.ocsjs.com/docs/other/api ）；
-- 目标平台：OCS Desktop（Electron）及其内置的油猴 / 脚本猫环境；
-- 与 OCS 官方团队**无隶属、无授权、无赞助**关系，属社区扩展项目；
-- 项目中不包含 OCS 的任何源代码，仅通过其公开配置接口进行对接。
+- 依循 OCS 公開的 AnswererWrapper 題庫設定規格（<https://docs.ocsjs.com/docs/other/api>）；
+- 目標平台：OCS Desktop（Electron）及其內建的油猴／腳本貓環境；
+- 與 OCS 官方團隊**並無隸屬、授權或贊助關係**，屬社群擴充專案；
+- 專案內不含 OCS 任何原始碼，僅透過其公開設定介面進行對接。
 
-## 第三方组件
+## 第三方元件
 
-| 组件 | 用途 | 许可 |
+| 元件 | 用途 | 授權 |
 | --- | --- | --- |
-| Cloudflare Workers / Workers AI | 服务托管与免费模型 | Cloudflare 服务条款 |
-| DeepSeek / OpenAI 等 API | 可选的模型来源 | 各自服务条款 |
+| Cloudflare Workers／Workers AI | 服務託管與免費模型 | Cloudflare 服務條款 |
+| DeepSeek／OpenAI 等 API | 可選的模型來源 | 各自服務條款 |
 
-本仓库不包含上述服务的密钥；密钥需由使用者自行配置（Worker secret / 本地 config.json）。
+本倉庫不含上述服務的密鑰；密鑰須由使用者自行設定（Worker secret／本機 `config.json`）。
 
-## 免责
+## 免責
 
-AI 生成的答案不保证正确。使用者应自行核对，并遵守所在学校的学术规范与网课平台的服务条款。
+AI 生成的答案不保證正確。使用者應自行核對，並遵守所屬學校的學術規範及網課平台的服務條款。
