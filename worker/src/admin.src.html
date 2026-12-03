@@ -525,7 +525,9 @@
 				'<div class="stat"><b>' + (d.dataset ? '✅' : '—') + '</b><span>数据源</span></div>';
 			barsEl.innerHTML = barRow('今日 Neurons 用量', d.used, limit, Math.round(d.used) + ' / ' + limit);
 			$('aiState').textContent =
-				'剩余 ' + Math.round(remaining) + ' Neurons · 每日 00:00 (UTC) 重置' + (d.resetAt ? ' · 下次重置 ' + new Date(d.resetAt).toLocaleString() : '');
+				'剩余 ' + Math.round(remaining) + ' Neurons · 每日 00:00 (UTC) 重置' +
+				(d.resetAt ? ' · 下次重置 ' + new Date(d.resetAt).toLocaleString() : '') +
+				(d.used === 0 ? ' · 今天还没调用 Workers AI（用外部 API 时不消耗额度）' : '');
 		} catch (e) {
 			statsEl.innerHTML = '';
 			barsEl.innerHTML = '';
