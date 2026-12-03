@@ -193,6 +193,27 @@
 		</div>
 
 		<div class="card wide">
+			<h2>Workers AI 免费额度 <small>每天 10000 Neurons，UTC 00:00 重置</small></h2>
+			<div class="stats" id="aiStats"></div>
+			<div id="aiBars" style="margin:10px 0 4px"></div>
+			<div class="row" style="align-items:end;gap:12px;flex-wrap:wrap;margin-top:10px">
+				<div style="flex:1 1 260px">
+					<label>Cloudflare 账号 ID（Account ID）</label>
+					<input id="cfAccountId" placeholder="Cloudflare 仪表盘右下角可复制" />
+				</div>
+				<div style="flex:1 1 260px">
+					<label>Analytics Token（Account Analytics:Read）</label>
+					<input id="cfAnalyticsToken" type="password" placeholder="留空表示不修改已保存的 Token" />
+				</div>
+			</div>
+			<div class="btns" style="margin-top:10px">
+				<button class="mini ghost" id="refreshAi" style="flex:0 0 auto">刷新额度</button>
+				<span class="hint" id="aiState"></span>
+			</div>
+			<div class="hint">数据来自 Cloudflare GraphQL Analytics（缓存 5 分钟）。未配置时只显示「未配置」，不影响答题。</div>
+		</div>
+
+		<div class="card wide">
 			<h2>KV 用量 · 清理 <small>免费额度：1000 次写入/天、10 万次读取/天、1 GB 存储</small></h2>
 			<div class="stats" id="kvStats"></div>
 			<div id="kvBars" style="margin:10px 0 4px"></div>
@@ -297,6 +318,9 @@
 
 		$('systemPrompt').value = s.systemPrompt || '';
 		$('userTemplate').value = s.userTemplate || '';
+		$('cfAccountId').value = s.cfAccountId || '';
+		$('cfAnalyticsToken').value = '';
+		$('cfAnalyticsToken').placeholder = s.hasAnalyticsToken ? '已保存 Token（留空则不修改）' : 'Account Analytics:Read 权限';
 		$('logEnabled').checked = s.logEnabled !== false;
 		$('autoCleanDays').value = s.autoCleanDays ?? 7;
 		renderPreview();
@@ -336,6 +360,8 @@
 		};
 		const key = $('apiKey').value.trim();
 		if (key) patch.apiKey = key;
+		const cfToken = $('cfAnalyticsToken').value.trim();
+		if (cfToken) patch.cfAnalyticsToken = cfToken;
 		return patch;
 	}
 
@@ -350,6 +376,7 @@
 			localStorage.setItem('ocs_token', token);
 			loadLog();
 			loadKvStats();
+			loadAiUsage();
 		} catch (e) {
 			setStatus('连接失败：' + e.message, 'err');
 			$('authCard').classList.remove('hidden');
@@ -467,6 +494,42 @@
 			await loadLog();
 		} catch (e) {
 			alert('标记失败：' + e.message);
+		}
+	}
+
+	/* ---------- Workers AI 額度 ---------- */
+	async function loadAiUsage() {
+		const statsEl = $('aiStats');
+		const barsEl = $('aiBars');
+		$('aiState').textContent = '读取中…';
+		try {
+			const d = await api('/api/ai/usage');
+			const limit = d.limit || 10000;
+			if (!d.configured) {
+				statsEl.innerHTML = '<div class="stat"><b>—</b><span>未配置</span></div>';
+				barsEl.innerHTML = '';
+				$('aiState').textContent = (d.msg || '未配置') + '（填好下方账号 ID 与 Token 后保存即可显示）';
+				return;
+			}
+			if (d.used == null) {
+				statsEl.innerHTML = '';
+				barsEl.innerHTML = '';
+				$('aiState').textContent = d.msg || '查询失败';
+				return;
+			}
+			const remaining = d.remaining == null ? Math.max(0, limit - d.used) : d.remaining;
+			statsEl.innerHTML =
+				'<div class="stat"><b>' + Math.round(d.used) + '</b><span>今日已用 Neurons</span></div>' +
+				'<div class="stat"><b>' + Math.round(remaining) + '</b><span>剩余 Neurons</span></div>' +
+				'<div class="stat"><b>' + limit + '</b><span>每日免费额度</span></div>' +
+				'<div class="stat"><b>' + (d.dataset ? '✅' : '—') + '</b><span>数据源</span></div>';
+			barsEl.innerHTML = barRow('今日 Neurons 用量', d.used, limit, Math.round(d.used) + ' / ' + limit);
+			$('aiState').textContent =
+				'剩余 ' + Math.round(remaining) + ' Neurons · 每日 00:00 (UTC) 重置' + (d.resetAt ? ' · 下次重置 ' + new Date(d.resetAt).toLocaleString() : '');
+		} catch (e) {
+			statsEl.innerHTML = '';
+			barsEl.innerHTML = '';
+			$('aiState').textContent = '读取失败：' + e.message;
 		}
 	}
 
@@ -615,6 +678,7 @@
 	$('refreshLog').onclick = loadLog;
 	$('onlyWrong').onchange = renderLog;
 	$('refreshKv').onclick = loadKvStats;
+	$('refreshAi').onclick = loadAiUsage;
 	$('clearLogBtn').onclick = () => clearKv('log', '答题记录');
 	$('clearLastBtn').onclick = () => clearKv('last', 'last 快照');
 	$('clearAllBtn').onclick = () => clearKv('all', '全部 KV 数据');

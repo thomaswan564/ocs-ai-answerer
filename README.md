@@ -27,14 +27,14 @@ OCS 脚本（网课页面）
    {"code":1,"answer":"B"}  →  handler  →  [题目, 答案]
 ```
 
-## 下载（v1.0.4）
+## 下载（v1.0.5）
 
 不想折腾？直接下压缩包，解压即用：
 
 | 版本 | 适合谁 | 资产 |
 | --- | --- | --- |
-| **本地版（Windows x64）** | 双击 exe 就能用，浏览器控制台，电脑要开着 | `ocs-ai-answerer-local-v1.0.4-win-x64.zip` |
-| **Worker 版（免开机）** | 在 Cloudflare 网页里粘贴一次，24 小时在线 | `ocs-ai-answerer-worker-v1.0.4.zip` |
+| **本地版（Windows x64）** | 双击 exe 就能用，浏览器控制台，电脑要开着 | `ocs-ai-answerer-local-v1.0.5-win-x64.zip` |
+| **Worker 版（免开机）** | 在 Cloudflare 网页里粘贴一次，24 小时在线 | `ocs-ai-answerer-worker-v1.0.5.zip` |
 
 下载地址：<https://github.com/thomaswan564/ocs-ai-answerer/releases>
 

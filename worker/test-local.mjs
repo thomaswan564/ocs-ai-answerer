@@ -384,5 +384,20 @@ console.log('15) KV 用量與清理');
 	check('清空後條數為 0', afterClear.logCount === 0, JSON.stringify(afterClear).slice(0, 120));
 }
 
+console.log('16) Workers AI 額度接口');
+{
+	const env = makeEnv({ OCS_SETTINGS: memKV() });
+	const r = await (await get('/api/ai/usage', env)).json();
+	check('未配置時回 configured=false', r.code === 1 && r.configured === false, JSON.stringify(r).slice(0, 160));
+	check('回傳每日額度 10000', r.limit === 10000, JSON.stringify(r).slice(0, 120));
+	check('未配置有提示文案', typeof r.msg === 'string' && r.msg.length > 0, JSON.stringify(r).slice(0, 120));
+
+	// 設定裡帶了假 token，查詢會失敗 → 不應該拋錯，而是回錯誤訊息
+	await (await post('/api/settings', { cfAccountId: '0123456789abcdef0123456789abcdef', cfAnalyticsToken: 'fake-token' }, env)).json();
+	const r2 = await (await get('/api/ai/usage', env)).json();
+	check('配置後仍回 200 且不崩', r2.code === 1, JSON.stringify(r2).slice(0, 160));
+	check('查詢失敗有錯誤訊息', r2.used === null && typeof r2.msg === 'string', JSON.stringify(r2).slice(0, 200));
+}
+
 console.log(`\n結果：${pass} 通過 / ${fail} 失敗`);
 process.exit(fail ? 1 : 0);

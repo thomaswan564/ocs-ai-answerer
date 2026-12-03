@@ -181,6 +181,8 @@ function defaultSettings(env) {
 		baseURL: env.AI_BASE_URL || 'https://api.deepseek.com',
 		extModel: env.AI_MODEL || 'deepseek-chat',
 		apiKey: env.AI_API_KEY || '',
+		cfAccountId: env.CF_ACCOUNT_ID || '',
+		cfAnalyticsToken: env.CF_ANALYTICS_TOKEN || '',
 		jsonMode: String(env.JSON_MODE ?? '1') !== '0',
 		temperature: 0,
 		maxTokens: Number(env.MAX_TOKENS || 512),
@@ -567,6 +569,46 @@ function byteLength(str) {
 	return new TextEncoder().encode(String(str ?? '')).length;
 }
 
+/** Workers AI 免费额度：每天 10000 Neurons（UTC 00:00 重置） */
+const AI_DAILY_NEURONS = 10000;
+
+/**
+ * 通过 Cloudflare GraphQL Analytics 查询今天已用的 Neurons。
+ * 不同账号可用的数据集名可能不同，这里按候选顺序尝试，返回第一个成功的。
+ */
+async function queryAiNeurons(accountId, token) {
+	const now = new Date();
+	const dayStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())).toISOString();
+	const datasets = ['workersAiInferenceAdaptiveGroups', 'aiInferenceAdaptiveGroups', 'workersAiAdaptiveGroups'];
+	let lastError = '';
+
+	for (const ds of datasets) {
+		const query = `{ viewer { accounts(filter: {accountTag: "${accountId}"}) { ${ds}(limit: 1, filter: {datetime_geq: "${dayStart}"}) { sum { neurons } } } } }`;
+		try {
+			const res = await fetch('https://api.cloudflare.com/client/v4/graphql', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+				body: JSON.stringify({ query })
+			});
+			const data = await res.json().catch(() => null);
+			if (data?.errors?.length) {
+				lastError = data.errors.map((e) => e.message).join('; ');
+				continue;
+			}
+			const groups = data?.data?.viewer?.accounts?.[0]?.[ds];
+			if (!Array.isArray(groups)) {
+				lastError = '数据集没有返回数组：' + ds;
+				continue;
+			}
+			const used = groups.reduce((acc, g) => acc + Number(g?.sum?.neurons || 0), 0);
+			return { used, dataset: ds };
+		} catch (e) {
+			lastError = e.message;
+		}
+	}
+	return { used: null, error: '查询失败：' + (lastError || '未知错误') };
+}
+
 const CATEGORY_RULES = [
 	['思政/法治', /理想|信念|道德|人生|价值|社会主义|中国|党|宪法|法律|法治|民族|复兴|爱国|马克思|新时代|集体|精神/],
 	['计算机', /计算机|程序|算法|数据|网络|协议|系统|软件|硬件|CPU|内存|数据库|编程|变量|函数|字节|操作系统|Java|Python|HTML|Excel|Word|PPT|网页/],
@@ -867,15 +909,15 @@ async function handle(request, env, ctx) {
 	if (url.pathname === '/api/settings') {
 		if (!isAuthed(request, url, env)) return json({ code: 0, msg: 'token 无效' }, 401, cors);
 		const settings = await loadSettings(env);
-		if (request.method === 'GET') {
-			const { apiKey, ...rest } = settings;
-			return json({ code: 1, settings: { ...rest, hasApiKey: Boolean(apiKey) } }, 200, cors);
-		}
+		const shape = (s) => {
+			const { apiKey, cfAnalyticsToken, ...rest } = s;
+			return { ...rest, hasApiKey: Boolean(apiKey), hasAnalyticsToken: Boolean(cfAnalyticsToken) };
+		};
+		if (request.method === 'GET') return json({ code: 1, settings: shape(settings) }, 200, cors);
 		if (request.method === 'POST') {
 			const body = await request.json().catch(() => ({}));
 			const next = await saveSettings(env, body);
-			const { apiKey, ...rest } = next;
-			return json({ code: 1, settings: { ...rest, hasApiKey: Boolean(apiKey) } }, 200, cors);
+			return json({ code: 1, settings: shape(next) }, 200, cors);
 		}
 		return json({ code: 0, msg: 'Method Not Allowed' }, 405, cors);
 	}
@@ -1029,6 +1071,48 @@ async function handle(request, env, ctx) {
 			return json({ code: 0, msg: '清理失败：' + e.message }, 200, cors);
 		}
 		return json({ code: 1, removed, what }, 200, cors);
+	}
+
+	/* ---------- Workers AI 額度 ---------- */
+	if (url.pathname === '/api/ai/usage') {
+		if (!isAuthed(request, url, env)) return json({ code: 0, msg: 'token 无效' }, 401, cors);
+		const settings = await loadSettings(env);
+		const accountId = String(settings.cfAccountId || env.CF_ACCOUNT_ID || '').trim();
+		const token = String(settings.cfAnalyticsToken || env.CF_ANALYTICS_TOKEN || '').trim();
+
+		const stats = { code: 1, configured: Boolean(accountId && token), limit: AI_DAILY_NEURONS, used: null, remaining: null };
+		if (!stats.configured) {
+			stats.msg = '还没配置 Cloudflare 账号 ID 与 Analytics Token';
+			stats.hint = '在「Workers AI 免费额度」卡片里填写，或设置 CF_ACCOUNT_ID / CF_ANALYTICS_TOKEN 环境变量';
+			return json(stats, 200, cors);
+		}
+
+		// 5 分钟内复用上次结果，避免频繁查询 GraphQL
+		const cacheKeyReq = new Request('https://cache.internal/ai-usage/' + accountId);
+		if (cache) {
+			const hit = await cache.match(cacheKeyReq).catch(() => null);
+			if (hit) return json(await hit.json(), 200, cors);
+		}
+
+		const result = await queryAiNeurons(accountId, token);
+		stats.used = result.used;
+		stats.remaining = result.used == null ? null : Math.max(0, AI_DAILY_NEURONS - result.used);
+		stats.dataset = result.dataset;
+		stats.resetAt = new Date(Math.ceil(Date.now() / 86400000) * 86400000).toISOString();
+		if (result.error) stats.msg = result.error;
+
+		if (cache) {
+			const p = cache
+				.put(
+					cacheKeyReq,
+					new Response(JSON.stringify(stats), {
+						headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'max-age=300' }
+					})
+				)
+				.catch(() => {});
+			if (ctx?.waitUntil) ctx.waitUntil(p);
+		}
+		return json(stats, 200, cors);
 	}
 
 	/* ---------- 健康 / 診斷 ---------- */
