@@ -184,12 +184,16 @@ function defaultSettings(env) {
 		jsonMode: String(env.JSON_MODE ?? '1') !== '0',
 		temperature: 0,
 		maxTokens: Number(env.MAX_TOKENS || 512),
-		answerFormat: env.ANSWER_FORMAT || 'letter',
+		answerFormat: env.ANSWER_FORMAT || 'text',
 		consensus: String(env.CONSENSUS ?? '0') === '1',
 		consensusThreshold: Number(env.CONSENSUS_THRESHOLD || 0.75),
 		voting: false,
 		votingModels: ['@cf/qwen/qwen3.8-27b', '@cf/meta/llama-3.3-70b-instruct-fp8-fast', '@cf/mistralai/mistral-small-3.1-24b-instruct'],
 		cache: true,
+		// 答题记录（错题本）：关掉后完全不写 KV，省配额
+		logEnabled: true,
+		// 自动清理：答题记录只保留最近 N 天（0 = 不按时间清理，仅保留 300 条上限）
+		autoCleanDays: 7,
 		systemPrompt: DEFAULT_SYSTEM_PROMPT,
 		userTemplate: DEFAULT_USER_TEMPLATE
 	};
@@ -531,7 +535,8 @@ function normalizeAnswer(parsed, { type, options }, answerFormat) {
 	//  - 選項沒有字母（只有「正確/錯誤」）→ 回文字
 	//  - 完全沒選項 → A=正确 / B=错误 兜底
 	if (type === 'judgement') {
-		if (lettered && letters.length) return letters.join('#');
+		// 显式要求文字（answerFormat=text）时优先回文字
+		if (answerFormat !== 'text' && lettered && letters.length) return letters.join('#');
 		const byLetters = letters.map((l) => map[l]).filter(Boolean).join('#');
 		if (byLetters) return byLetters;
 		if (text) return text;
@@ -554,6 +559,13 @@ function normalizeAnswer(parsed, { type, options }, answerFormat) {
 
 const LOG_KEY = 'log';
 const LOG_LIMIT = 300;
+
+/** Cloudflare KV 免费额度（页面展示用） */
+const KV_LIMITS = { writesPerDay: 1000, readsPerDay: 100000, storageBytes: 1024 * 1024 * 1024 };
+
+function byteLength(str) {
+	return new TextEncoder().encode(String(str ?? '')).length;
+}
 
 const CATEGORY_RULES = [
 	['思政/法治', /理想|信念|道德|人生|价值|社会主义|中国|党|宪法|法律|法治|民族|复兴|爱国|马克思|新时代|集体|精神/],
@@ -581,10 +593,18 @@ async function readLog(env) {
 	}
 }
 
-async function appendLog(env, entry) {
+/** 按「保留天数」裁剪答题记录（在写入时顺带清理，不额外消耗写次数） */
+function trimLogByAge(list, settings) {
+	const days = Number(settings?.autoCleanDays ?? 7);
+	if (!days || days <= 0) return list;
+	const cutoff = Date.now() - days * 86400_000;
+	return list.filter((e) => (e.ts || 0) >= cutoff);
+}
+
+async function appendLog(env, entry, settings) {
 	if (!env.OCS_SETTINGS) return;
 	try {
-		const list = await readLog(env);
+		const list = trimLogByAge(await readLog(env), settings);
 		list.push(entry);
 		await env.OCS_SETTINGS.put(LOG_KEY, JSON.stringify(list.slice(-LOG_LIMIT)));
 	} catch {}
@@ -792,7 +812,25 @@ async function answerOne(settings, q, { useCache, cache, ctx }) {
 	return { code: 1, question: rawTitle, answer, reason, cached: false, ms: Date.now() - started };
 }
 
+/** 定時任務：按「保留天數」清理答題記錄（每天只寫 1 次，幾乎不佔配額） */
+async function scheduledCleanup(env) {
+	if (!env.OCS_SETTINGS) return;
+	try {
+		const settings = await loadSettings(env);
+		const list = await readLog(env);
+		if (!list.length) return;
+		const trimmed = trimLogByAge(list, settings);
+		if (trimmed.length !== list.length) {
+			await env.OCS_SETTINGS.put(LOG_KEY, JSON.stringify(trimmed.slice(-LOG_LIMIT)));
+		}
+	} catch {}
+}
+
 export default {
+	async scheduled(event, env, ctx) {
+		ctx.waitUntil(scheduledCleanup(env));
+	},
+
 	async fetch(request, env, ctx) {
 		currentAI = env.AI || null;
 		try {
@@ -928,6 +966,71 @@ async function handle(request, env, ctx) {
 		return json({ code: next.length !== list.length ? 1 : 0 }, 200, cors);
 	}
 
+	/* ---------- KV 用量 / 清理 ---------- */
+	if (url.pathname === '/api/kv/stats') {
+		if (!isAuthed(request, url, env)) return json({ code: 0, msg: 'token 无效' }, 401, cors);
+		const settings = await loadSettings(env);
+		const stats = { code: 1, storage: { config: 0, log: 0, last: 0, total: 0 }, logCount: 0, limits: KV_LIMITS };
+		if (env.OCS_SETTINGS) {
+			try {
+				const cfg = await env.OCS_SETTINGS.get('config');
+				stats.storage.config = cfg ? byteLength(cfg) : 0;
+			} catch {}
+			try {
+				const raw = await env.OCS_SETTINGS.get(LOG_KEY);
+				stats.storage.log = raw ? byteLength(raw) : 0;
+				try {
+					const list = raw ? JSON.parse(raw) : [];
+					if (Array.isArray(list)) {
+						stats.logCount = list.length;
+						// 今日写入估算：答题记录每条 = 1 次 KV 写入
+						const dayStart = Math.floor(Date.now() / 86400000) * 86400000;
+						stats.todayWrites = list.filter((e) => (e.ts || 0) >= dayStart).length;
+					}
+				} catch {}
+			} catch {}
+			try {
+				const last = await env.OCS_SETTINGS.get('last');
+				stats.storage.last = last ? byteLength(last) : 0;
+			} catch {}
+		}
+		stats.storage.total = stats.storage.config + stats.storage.log + stats.storage.last;
+		stats.settings = { logEnabled: settings.logEnabled !== false, autoCleanDays: settings.autoCleanDays ?? 7 };
+		stats.cacheApi = { usedForLastRequest: true, note: 'Cache API 不占 KV 配额（按次免费）' };
+		return json(stats, 200, cors);
+	}
+
+	if (url.pathname === '/api/kv/clear') {
+		if (!isAuthed(request, url, env)) return json({ code: 0, msg: 'token 无效' }, 401, cors);
+		if (request.method !== 'POST') return json({ code: 0, msg: 'Method Not Allowed' }, 405, cors);
+		const body = await request.json().catch(() => ({}));
+		const what = String(body.what || 'all');
+		let removed = 0;
+		if (!env.OCS_SETTINGS) return json({ code: 0, msg: '未绑定 KV' }, 200, cors);
+		try {
+			if (what === 'log' || what === 'all') {
+				const raw = await env.OCS_SETTINGS.get(LOG_KEY).catch(() => null);
+				if (raw) {
+					try {
+						removed += (JSON.parse(raw) || []).length;
+					} catch {}
+					await env.OCS_SETTINGS.delete(LOG_KEY);
+					removed += 1;
+				}
+			}
+			if (what === 'last' || what === 'all') {
+				const raw = await env.OCS_SETTINGS.get('last').catch(() => null);
+				if (raw) {
+					await env.OCS_SETTINGS.delete('last');
+					removed += 1;
+				}
+			}
+		} catch (e) {
+			return json({ code: 0, msg: '清理失败：' + e.message }, 200, cors);
+		}
+		return json({ code: 1, removed, what }, 200, cors);
+	}
+
 	/* ---------- 健康 / 診斷 ---------- */
 	if (url.pathname === '/health') {
 		const s = await loadSettings(env);
@@ -947,7 +1050,15 @@ async function handle(request, env, ctx) {
 	}
 
 	if (url.pathname === '/last') {
-		// 優先讀 KV（持久，不會因快取過期而消失）
+		// 優先讀 Cache（不消耗 KV 讀寫配額），再兜底讀 KV 舊資料
+		if (cache) {
+			const hit = await cache.match(new Request('https://cache.internal/last-request')).catch(() => null);
+			if (hit) {
+				return new Response(await hit.text(), {
+					headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...cors }
+				});
+			}
+		}
 		if (env.OCS_SETTINGS) {
 			const raw = await env.OCS_SETTINGS.get('last').catch(() => null);
 			if (raw) {
@@ -972,8 +1083,9 @@ async function handle(request, env, ctx) {
 	const rawBody = await request.text();
 	const { params } = parseParams(request, url, rawBody);
 
-	// 記錄本次請求（KV，持久）：排查「Failed to fetch」時看請求到底有沒有到
-	if (env.OCS_SETTINGS) {
+	// 記錄本次請求（Cache API，不消耗 KV 寫入配額）：排查「Failed to fetch」時看請求到底有沒有到
+	// 說明：KV 免費額度每天只有 1000 次寫入，這裡若寫 KV 會直接吃掉一半配額
+	{
 		const snapshot = JSON.stringify({
 			ts: Date.now(),
 			time: new Date().toISOString(),
@@ -988,8 +1100,15 @@ async function handle(request, env, ctx) {
 			type: params.type ?? null,
 			bodyPreview: rawBody.slice(0, 200)
 		});
-		const p = env.OCS_SETTINGS.put('last', snapshot).catch(() => {});
-		if (ctx?.waitUntil) ctx.waitUntil(p);
+		if (cache) {
+			const p = cache
+				.put(
+					new Request('https://cache.internal/last-request'),
+					new Response(snapshot, { headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'max-age=3600' } })
+				)
+				.catch(() => {});
+			if (ctx?.waitUntil) ctx.waitUntil(p);
+		}
 	}
 
 	if (request.method === 'HEAD' || (request.method === 'GET' && !params.title && !params.question && !params.q)) {
@@ -1034,8 +1153,8 @@ async function handle(request, env, ctx) {
 	try {
 		const res = await answerOne(settings, q, { useCache: true, cache, ctx });
 
-		// 新算出的答案才寫入錯題本（快取命中不重複記）
-		if (res.code === 1 && !res.cached) {
+		// 新算出的答案才寫入錯題本（快取命中不重複記）；可在控制台關閉以節省 KV 寫入配額
+		if (res.code === 1 && !res.cached && settings.logEnabled !== false) {
 			const entry = {
 				id: hash(title + '|' + Date.now() + '|' + Math.random()).slice(0, 12),
 				ts: Date.now(),
@@ -1048,8 +1167,8 @@ async function handle(request, env, ctx) {
 				category: categorize(title),
 				verdict: null
 			};
-			if (ctx?.waitUntil) ctx.waitUntil(appendLog(env, entry));
-			else await appendLog(env, entry);
+			if (ctx?.waitUntil) ctx.waitUntil(appendLog(env, entry, settings));
+			else await appendLog(env, entry, settings);
 		}
 
 		if (cache && ctx?.waitUntil) {

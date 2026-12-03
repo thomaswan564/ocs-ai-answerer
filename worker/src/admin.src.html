@@ -193,6 +193,27 @@
 		</div>
 
 		<div class="card wide">
+			<h2>KV 用量 · 清理 <small>免费额度：1000 次写入/天、10 万次读取/天、1 GB 存储</small></h2>
+			<div class="stats" id="kvStats"></div>
+			<div id="kvBars" style="margin:10px 0 4px"></div>
+			<div class="row" style="align-items:center;margin:12px 0 6px;flex-wrap:wrap;gap:10px">
+				<button class="mini ghost" id="clearLogBtn" style="flex:0 0 auto">清空答题记录</button>
+				<button class="mini ghost" id="clearLastBtn" style="flex:0 0 auto">清空 last 快照</button>
+				<button class="mini" id="clearAllBtn" style="flex:0 0 auto">全部清理</button>
+				<button class="mini ghost" id="refreshKv" style="flex:0 0 auto">刷新用量</button>
+				<span class="hint" id="kvState"></span>
+			</div>
+			<div class="row" style="align-items:end;gap:14px;flex-wrap:wrap;margin-top:6px">
+				<div style="flex:0 0 200px">
+					<label>自动清理（保留天数，0=不按时间清）</label>
+					<input id="autoCleanDays" type="number" min="0" max="365" step="1" />
+				</div>
+				<label class="switch" style="margin-bottom:8px"><input type="checkbox" id="logEnabled" /> 记录答题（关闭可省 KV 写入）</label>
+			</div>
+			<div class="hint">last 快照已改用 Cache API，不再占 KV 配额；答题记录每条 = 1 次 KV 写入，觉得配额紧张可关掉「记录答题」。</div>
+		</div>
+
+		<div class="card wide">
 			<h2>答题记录 · 错题本 <small>在 OCS 里看到判错后回来点「✗」，即可统计哪类题在掉分</small></h2>
 			<div class="stats" id="stats"></div>
 			<div class="chips" id="chips"></div>
@@ -276,6 +297,8 @@
 
 		$('systemPrompt').value = s.systemPrompt || '';
 		$('userTemplate').value = s.userTemplate || '';
+		$('logEnabled').checked = s.logEnabled !== false;
+		$('autoCleanDays').value = s.autoCleanDays ?? 7;
 		renderPreview();
 	}
 
@@ -307,7 +330,9 @@
 			voting: $('voting').checked,
 			votingModels: $('votingModels').value.split('\n').map((x) => x.trim()).filter(Boolean),
 			systemPrompt: $('systemPrompt').value,
-			userTemplate: $('userTemplate').value
+			userTemplate: $('userTemplate').value,
+			logEnabled: $('logEnabled').checked,
+			autoCleanDays: Number($('autoCleanDays').value) || 0
 		};
 		const key = $('apiKey').value.trim();
 		if (key) patch.apiKey = key;
@@ -324,6 +349,7 @@
 			$('main').classList.remove('hidden');
 			localStorage.setItem('ocs_token', token);
 			loadLog();
+			loadKvStats();
 		} catch (e) {
 			setStatus('连接失败：' + e.message, 'err');
 			$('authCard').classList.remove('hidden');
@@ -444,6 +470,67 @@
 		}
 	}
 
+	/* ---------- KV 用量與清理 ---------- */
+	function fmtBytes(n) {
+		if (!n) return '0 B';
+		if (n < 1024) return n + ' B';
+		if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KB';
+		return (n / 1024 / 1024).toFixed(2) + ' MB';
+	}
+
+	function barRow(label, used, limit, text) {
+		const pct = limit ? Math.min(100, (used / limit) * 100) : 0;
+		const color = pct > 85 ? '#ff6b6b' : pct > 60 ? '#ffb020' : '#37d67a';
+		return (
+			'<div style="margin:8px 0">' +
+			'<div style="display:flex;justify-content:space-between;font-size:12px;color:var(--muted);margin-bottom:4px">' +
+			'<span>' + label + '</span><span>' + text + '</span></div>' +
+			'<div style="height:6px;background:#0b0d12;border-radius:4px;overflow:hidden">' +
+			'<div style="height:100%;width:' + pct.toFixed(1) + '%;background:' + color + '"></div></div></div>'
+		);
+	}
+
+	async function loadKvStats() {
+		const statsEl = $('kvStats');
+		const barsEl = $('kvBars');
+		try {
+			const d = await api('/api/kv/stats');
+			const s = d.storage || {};
+			statsEl.innerHTML =
+				'<div class="stat"><b>' + (d.logCount || 0) + '</b><span>答题记录条数</span></div>' +
+				'<div class="stat"><b>' + fmtBytes(s.log) + '</b><span>记录占用</span></div>' +
+				'<div class="stat"><b>' + fmtBytes(s.config) + '</b><span>设置占用</span></div>' +
+				'<div class="stat"><b>' + fmtBytes(s.total) + '</b><span>KV 总占用</span></div>';
+			const limit = (d.limits && d.limits.storageBytes) || 1024 * 1024 * 1024;
+			barsEl.innerHTML =
+				barRow('今日 KV 写入（估算，免费 1000/天）', d.todayWrites || 0, 1000, (d.todayWrites || 0) + ' / 1000') +
+				barRow('KV 存储（1 GB 免费额度）', s.total || 0, limit, fmtBytes(s.total || 0) + ' / 1 GB') +
+				barRow('答题记录条数（上限 300）', d.logCount || 0, 300, (d.logCount || 0) + ' / 300');
+			const set = d.settings || {};
+			const state = [];
+			state.push(set.logEnabled ? '记录答题：开（每题 1 次 KV 写入）' : '记录答题：关（不写 KV）');
+			state.push('自动清理：' + (set.autoCleanDays > 0 ? set.autoCleanDays + ' 天' : '不按时间清理'));
+			$('kvState').textContent = state.join(' · ');
+		} catch (e) {
+			statsEl.innerHTML = '';
+			barsEl.innerHTML = '';
+			$('kvState').textContent = '读取失败：' + e.message;
+		}
+	}
+
+	async function clearKv(what, label) {
+		if (!confirm('确定要清理「' + label + '」吗？此操作不可撤销。')) return;
+		$('kvState').textContent = '清理中…';
+		try {
+			const d = await api('/api/kv/clear', { method: 'POST', body: JSON.stringify({ what }) });
+			$('kvState').textContent = '已清理' + (d.removed ? '（' + d.removed + ' 项）' : '');
+			await loadKvStats();
+			if (what !== 'last') await loadLog();
+		} catch (e) {
+			$('kvState').textContent = '清理失败：' + e.message;
+		}
+	}
+
 	/* ---------- 題庫配置產生 ---------- */
 	function buildWrapper(type) {
 		const url = location.origin + '/api/' + encodeURIComponent(token) + '/search';
@@ -527,6 +614,10 @@
 	$('testBtn').onclick = test;
 	$('refreshLog').onclick = loadLog;
 	$('onlyWrong').onchange = renderLog;
+	$('refreshKv').onclick = loadKvStats;
+	$('clearLogBtn').onclick = () => clearKv('log', '答题记录');
+	$('clearLastBtn').onclick = () => clearKv('last', 'last 快照');
+	$('clearAllBtn').onclick = () => clearKv('all', '全部 KV 数据');
 	$('wrapperType').onchange = renderWrapper;
 	$('copyWrapper').onclick = () => copyText(buildWrapper($('wrapperType').value), $('copyState'), '配置已复制，去 OCS 粘贴');
 	$('suggestBtn').onclick = suggest;

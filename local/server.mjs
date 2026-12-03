@@ -57,7 +57,7 @@ const DEFAULT_CONFIG = {
 	jsonMode: true,
 	temperature: 0,
 	maxTokens: 512,
-	answerFormat: 'letter',
+	answerFormat: 'text',
 	port: 8787,
 	timeoutMs: 45000,
 	cache: true,
@@ -227,7 +227,8 @@ function normalizeAnswer(parsed, q, format) {
 
 	// 判断题：有 A/B 字母回字母（OCS 按序号对应最稳），没有字母回文字
 	if (q.type === 'judgement') {
-		if (lettered && letters.length) return letters.join('#');
+		// 显式要求文字（answerFormat=text）时优先回文字
+		if (answerFormat !== 'text' && lettered && letters.length) return letters.join('#');
 		const byLetters = letters.map((l) => map[l]).filter(Boolean).join('#');
 		if (byLetters) return byLetters;
 		if (text) return text;
@@ -298,7 +299,7 @@ async function askModel(q, force = false) {
 
 /** 三层保底：强制重问 → 默认选项 → 填空占位 */
 async function answerQuestion(q) {
-	const format = config.answerFormat || 'letter';
+	const format = config.answerFormat || 'text';
 	let parsed = await askModel(q);
 	let answer = normalizeAnswer(parsed, q, format);
 	let note = '';

@@ -33,6 +33,8 @@ function makeEnv(overrides = {}) {
 		ACCESS_TOKEN: TOKEN,
 		CF_MODEL: '@cf/qwen/qwen3.8-27b',
 		CF_MODEL_FALLBACK: '@cf/meta/llama-3.3-70b-instruct-fp8-fast',
+		// 测试默认用字母模式，便于断言；文字模式在最后单独测
+		ANSWER_FORMAT: 'letter',
 		AI: {
 			async run(model, opts) {
 				const user = opts.messages?.[1]?.content || '';
@@ -81,6 +83,9 @@ const post = (path, body, env, headers = {}) =>
 		},
 		env
 	);
+
+const get = (path, env, headers = {}) =>
+	call(path, { headers: { 'x-access-token': TOKEN, ...headers } }, env);
 
 console.log('1) 頁面與健康檢查');
 {
@@ -328,6 +333,55 @@ console.log('13) 选项挤在一行（真实案例）');
 		options: 'A.选院系 B.跨专业选课 C.选老师 D.跨年级选课'
 	}, envB)).json();
 	check('一行字母前缀被拆成 4 项并回字母', b.code === 1 && b.answer === 'A#B#D', JSON.stringify(b));
+}
+
+console.log('14) 文字模式（answerFormat=text，OCS 默认走文字精确匹配）');
+{
+	const env = makeEnv({
+		OCS_SETTINGS: memKV(),
+		AI: { async run() { return { choices: [{ message: { content: '{"letters":["B"],"text":"","reason":"t"}' } }] }; } }
+	});
+	await (await post('/api/settings', { answerFormat: 'text' }, env)).json();
+	const r = await (await post('/search', { title: '文字模式单选', type: 'single', options: 'A. 甲\nB. 乙' }, env)).json();
+	check('單選回文字（乙）', r.code === 1 && r.answer === '乙', JSON.stringify(r));
+
+	const envM = makeEnv({
+		OCS_SETTINGS: memKV(),
+		AI: { async run() { return { choices: [{ message: { content: '{"letters":["A","C"],"text":"","reason":"t"}' } }] }; } }
+	});
+	await (await post('/api/settings', { answerFormat: 'text' }, envM)).json();
+	const m = await (await post('/search', { title: '文字模式多选', type: 'multiple', options: 'A. 甲\nB. 乙\nC. 丙' }, envM)).json();
+	check('多選回文字並用 # 連接', m.code === 1 && m.answer === '甲#丙', JSON.stringify(m));
+}
+
+console.log('15) KV 用量與清理');
+{
+	const kv = memKV();
+	const env = makeEnv({ OCS_SETTINGS: kv });
+	// 先產生幾條記錄
+	await (await post('/search', { title: 'KV测试题一', type: 'single', options: 'A. 甲\nB. 乙' }, env)).json();
+	await (await post('/search', { title: 'KV测试题二', type: 'single', options: 'A. 甲\nB. 乙' }, env)).json();
+	await new Promise((r) => setTimeout(r, 50));
+
+	// 統計
+	const stats = await (await get('/api/kv/stats', env)).json();
+	check('KV 統計回報記錄條數', stats.code === 1 && stats.logCount >= 1, JSON.stringify(stats).slice(0, 160));
+	check('KV 統計含存儲大小', stats.code === 1 && typeof stats.storage.log === 'number', JSON.stringify(stats).slice(0, 160));
+	check('KV 統計含免費額度', stats.code === 1 && stats.limits.writesPerDay === 1000, JSON.stringify(stats).slice(0, 160));
+
+	// 關閉記錄後不再寫入
+	await (await post('/api/settings', { logEnabled: false }, env)).json();
+	const before = (await (await get('/api/kv/stats', env)).json()).logCount;
+	await (await post('/search', { title: 'KV测试题三：关闭记录', type: 'single', options: 'A. 甲\nB. 乙' }, env)).json();
+	const after = (await (await get('/api/kv/stats', env)).json()).logCount;
+	check('關閉記錄後不新增', after === before, before + ' -> ' + after);
+
+	// 清理
+	await (await post('/api/settings', { logEnabled: true }, env)).json();
+	const cleared = await (await post('/api/kv/clear', { what: 'log' }, env)).json();
+	check('清空記錄成功', cleared.code === 1, JSON.stringify(cleared));
+	const afterClear = await (await get('/api/kv/stats', env)).json();
+	check('清空後條數為 0', afterClear.logCount === 0, JSON.stringify(afterClear).slice(0, 120));
 }
 
 console.log(`\n結果：${pass} 通過 / ${fail} 失敗`);

@@ -30,6 +30,10 @@ CF_MODEL_3 = "@cf/openai/gpt-oss-20b"
 # 默认参数（控制台保存后会覆盖这些值）
 CONSENSUS = "0"
 CONSENSUS_THRESHOLD = "0.75"
-ANSWER_FORMAT = "letter"
+ANSWER_FORMAT = "text"
 JSON_MODE = "1"
 MAX_TOKENS = "512"
+
+# 每天 04:00 (UTC) 自动清理过期答题记录
+[triggers]
+crons = ["0 4 * * *"]
