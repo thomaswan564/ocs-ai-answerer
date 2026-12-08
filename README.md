@@ -27,14 +27,14 @@ OCS 腳本（網課頁面）
    {"code":1,"answer":"B"}  →  handler  →  [題目, 答案]
 ```
 
-## 下載（v1.0.6）
+## 下載（v1.0.7）
 
 想省點功夫？直接下載壓縮檔，解壓即用：
 
 | 版本 | 適合對象 | 附件 |
 | --- | --- | --- |
-| **本機版（Windows x64）** | 雙擊 exe 即可使用，瀏覽器控制台，電腦須保持開機 | `ocs-ai-answerer-local-v1.0.6-win-x64.zip` |
-| **Worker 版（免開機）** | 在 Cloudflare 網頁貼上一次，24 小時運作 | `ocs-ai-answerer-worker-v1.0.6.zip` |
+| **本機版（Windows x64）** | 雙擊 exe 即可使用，瀏覽器控制台，電腦須保持開機 | `ocs-ai-answerer-local-v1.0.7-win-x64.zip` |
+| **Worker 版（免開機）** | 在 Cloudflare 網頁貼上一次，24 小時運作 | `ocs-ai-answerer-worker-v1.0.7.zip` |
 
 下載網址：<https://github.com/thomaswan564/ocs-ai-answerer/releases>
 
@@ -46,6 +46,7 @@ OCS 腳本（網課頁面）
 - **兩種部署**：Cloudflare Worker（免費額度、免開機）或本機 Node（零依賴，雙擊即跑）。
 - **雙模型通道**：預設使用 Cloudflare Workers AI（免費額度，毋須 API Key）；亦可填寫自家的 OpenAI 相容 API（DeepSeek／OpenAI／硅基流動／本機 Ollama）。
 - **網頁控制台**：選擇模型、修改提示詞、調整參數、試答、一鍵複製題庫設定、錯題簿統計。
+- **圖片題**：OCS 開啟「圖片題優化」後，圖片會交給視覺模型看圖作答（最多 3 張，不寫入快取）。
 - **答案格式配合 OCS**：單選回字母、多選自動以 `#` 串接、填空題回文字；亦可切換為「回選項原文」，配合 OCS 以文字精確比對的機制。
 - **選項次序調換／措辭微調**：快取按「答案文字」儲存，選項換位、`氧氣` → `氧氣（O2）` 均能正確對應。
 - **絕不交白卷**：模型交白卷時強制重問一次，仍然失敗則給予後備答案並加以標註。

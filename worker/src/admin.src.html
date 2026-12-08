@@ -130,6 +130,17 @@
 		</div>
 
 		<div class="card">
+			<h2>图片题 <small>视觉模型</small></h2>
+			<label class="switch"><input type="checkbox" id="visionEnabled" /> 启用（OCS 传来图片时交给视觉模型）</label>
+			<label>Cloudflare 视觉模型</label>
+			<select id="visionModel"></select>
+			<label>外部 API 视觉模型（留空＝沿用当前模型）</label>
+			<input type="text" id="extVisionModel" placeholder="例：gpt-4o-mini / glm-4v-plus" />
+			<div class="hint">图片题不写入缓存；一次最多 3 张、每张约 2MB。题库配置需带上 <code>images</code> 字段。</div>
+			<div class="btns"><button class="ghost mini" id="copyWrapperVision">复制带图片的题库配置</button><span class="hint" id="visionState"></span></div>
+		</div>
+
+		<div class="card">
 			<h2>多模型投票 <small>多数决</small></h2>
 			<label class="switch"><input type="checkbox" id="voting" /> 开启投票（并行调用下面的模型）</label>
 			<label>参与投票的模型（每行一个，建议 3 个）</label>
@@ -171,6 +182,14 @@
 			</div>
 			<label>选项（每行一个）</label>
 			<textarea id="testOptions" style="min-height:90px" placeholder="A. 个人与集体&#10;B. 个人与社会&#10;C. 公民与社会&#10;D. 公民与国家"></textarea>
+			<div class="row" style="align-items:end">
+				<div style="flex:1">
+					<label>图片（可选，最多 3 张，用于测图片题）</label>
+					<input type="file" id="testImages" accept="image/*" multiple />
+				</div>
+				<div style="flex:0 0 auto"><button class="ghost mini" id="clearImages">清除图片</button></div>
+			</div>
+			<div class="hint" id="testImageState">未选择图片</div>
 			<div class="btns"><button id="testBtn">开始试答</button><span class="hint" id="testState"></span></div>
 			<pre id="testOut" class="hidden"></pre>
 		</div>
@@ -309,6 +328,18 @@
 		$('maxTokens').value = s.maxTokens;
 		$('temperature').value = s.temperature;
 		$('answerFormat').value = s.answerFormat;
+
+		const visionModels = [
+			'@cf/qwen/qwen3.8-27b',
+			'@cf/meta/llama-4-scout-17b-16e-instruct',
+			'@cf/mistralai/mistral-small-3.1-24b-instruct',
+			'@cf/google/gemma-4-26b-a4b-it'
+		];
+		if (s.visionModel && !visionModels.includes(s.visionModel)) visionModels.unshift(s.visionModel);
+		$('visionModel').innerHTML = visionModels.map((m) => '<option value="' + m + '">' + m + '</option>').join('');
+		$('visionModel').value = s.visionModel || visionModels[0];
+		$('visionEnabled').checked = s.visionEnabled !== false;
+		$('extVisionModel').value = s.extVisionModel || '';
 		$('consensus').checked = !!s.consensus;
 		$('consensusThreshold').value = s.consensusThreshold;
 		$('cache').checked = s.cache !== false;
@@ -348,6 +379,9 @@
 			maxTokens: Number($('maxTokens').value) || 512,
 			temperature: Number($('temperature').value) || 0,
 			answerFormat: $('answerFormat').value,
+			visionEnabled: $('visionEnabled').checked,
+			visionModel: $('visionModel').value,
+			extVisionModel: $('extVisionModel').value.trim(),
 			consensus: $('consensus').checked,
 			consensusThreshold: Number($('consensusThreshold').value) || 0.75,
 			cache: $('cache').checked,
@@ -397,6 +431,39 @@
 		}
 	}
 
+	/* ---------- 图片题：试答用 ---------- */
+	let testImages = [];
+
+	function renderImageState() {
+		$('testImageState').textContent = testImages.length ? '已选择 ' + testImages.length + ' 张图片' : '未选择图片';
+	}
+
+	function readAsDataURL(file) {
+		return new Promise((resolve, reject) => {
+			const reader = new FileReader();
+			reader.onload = () => resolve(String(reader.result || ''));
+			reader.onerror = () => reject(new Error('读取图片失败'));
+			reader.readAsDataURL(file);
+		});
+	}
+
+	async function onPickImages(ev) {
+		const files = Array.from(ev.target.files || []).slice(0, 3);
+		testImages = [];
+		for (const f of files) {
+			if (f.size > 2 * 1024 * 1024) {
+				$('testState').textContent = '图片「' + f.name + '」超过 2MB，已跳过';
+				continue;
+			}
+			try {
+				testImages.push(await readAsDataURL(f));
+			} catch (e) {
+				$('testState').textContent = e.message;
+			}
+		}
+		renderImageState();
+	}
+
 	async function test() {
 		$('testBtn').disabled = true;
 		$('testState').textContent = '请求中…';
@@ -404,7 +471,12 @@
 		try {
 			const data = await api('/api/test', {
 				method: 'POST',
-				body: JSON.stringify({ title: $('testTitle').value, type: $('testType').value, options: $('testOptions').value })
+				body: JSON.stringify({
+					title: $('testTitle').value,
+					type: $('testType').value,
+					options: $('testOptions').value,
+					images: testImages
+				})
 			});
 			$('testState').textContent = data.code === 1 ? 'OK · ' + data.ms + 'ms · ' + (data.model || '') : '失败';
 			$('testOut').textContent = JSON.stringify(data, null, 2);
@@ -615,6 +687,20 @@
 		return JSON.stringify([item], null, 2);
 	}
 
+	/** 带图片题的题库配置：images 用 data 字段解析器直接拿 env.images 数组 */
+	function buildWrapperWithImages(type) {
+		const base = JSON.parse(buildWrapper(type));
+		base[0].name = 'AI 题库（含图片，' + location.hostname + '）';
+		base[0].data = {
+			title: '${title}',
+			type: '${type}',
+			options: '${options}',
+			images: { handler: 'return (env) => env.images' },
+			suggestion_title: { handler: 'return (env) => env.suggestion_title' }
+		};
+		return JSON.stringify(base, null, 2);
+	}
+
 	function renderWrapper() {
 		$('wrapperOut').textContent = buildWrapper($('wrapperType').value);
 	}
@@ -679,6 +765,14 @@
 	$('testBtn').onclick = test;
 	$('refreshLog').onclick = loadLog;
 	$('onlyWrong').onchange = renderLog;
+	$('testImages').addEventListener('change', onPickImages);
+	$('clearImages').onclick = () => {
+		testImages = [];
+		$('testImages').value = '';
+		renderImageState();
+	};
+	$('copyWrapperVision').onclick = () =>
+		copyText(buildWrapperWithImages($('wrapperType').value), $('visionState'), '含图片的配置已复制');
 	$('refreshKv').onclick = loadKvStats;
 	$('refreshAi').onclick = loadAiUsage;
 	$('clearLogBtn').onclick = () => clearKv('log', '答题记录');

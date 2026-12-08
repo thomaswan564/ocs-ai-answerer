@@ -399,5 +399,80 @@ console.log('16) Workers AI 額度接口');
 	check('查詢失敗有錯誤訊息', r2.used === null && typeof r2.msg === 'string', JSON.stringify(r2).slice(0, 200));
 }
 
+console.log('17) 圖片題');
+{
+	const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+	let seen = null;
+	const env = makeEnv({
+		OCS_SETTINGS: memKV(),
+		AI: {
+			async run(model, opts) {
+				seen = { model, messages: opts.messages };
+				return { choices: [{ message: { content: '{"letters":["B"],"text":"","reason":"看图"}' } }] };
+			}
+		}
+	});
+
+	const r = await (await post('/search', { title: '圖片題：選出圖中的形狀', type: 'single', options: 'A. 圓\nB. 方', images: [PNG] }, env)).json();
+	check('圖片題回答案', r.code === 1 && r.answer === 'B', JSON.stringify(r).slice(0, 160));
+
+	const userMsg = seen && seen.messages && seen.messages[1];
+	check('user 訊息變成陣列', Array.isArray(userMsg.content), typeof (userMsg && userMsg.content));
+	check('含 text 區塊', Array.isArray(userMsg.content) && userMsg.content[0].type === 'text', JSON.stringify(userMsg).slice(0, 120));
+	check('含 image_url 區塊', Array.isArray(userMsg.content) && userMsg.content.some((p) => p.type === 'image_url' && /^data:image\/png;base64,/.test(p.image_url.url)), '');
+	check('提示詞提到圖片題', Array.isArray(userMsg.content) && /圖片題/.test(userMsg.content[0].text), '');
+	check('自動用視覺模型', seen && /llama-4-scout/.test(seen.model), String(seen && seen.model));
+
+	// 關掉圖片題 → 只按文字作答
+	const env2 = makeEnv({
+		OCS_SETTINGS: memKV(),
+		AI: {
+			async run(model, opts) {
+				seen = { model, messages: opts.messages };
+				return { choices: [{ message: { content: '{"letters":["A"],"text":"","reason":"文字"}' } }] };
+			}
+		}
+	});
+	await (await post('/api/settings', { visionEnabled: false }, env2)).json();
+	const r2 = await (await post('/search', { title: '圖片題：關閉後', type: 'single', options: 'A. 甲\nB. 乙', images: [PNG] }, env2)).json();
+	check('關閉圖片題仍能作答', r2.code === 1, JSON.stringify(r2).slice(0, 120));
+	check('關閉後 user 訊息是字串', typeof seen.messages[1].content === 'string', typeof seen.messages[1].content);
+	check('關閉後不用視覺模型', seen && !/llama-4-scout/.test(seen.model), String(seen && seen.model));
+
+	// 過多圖片只取 3 張；非法字串忽略
+	const env3 = makeEnv({
+		OCS_SETTINGS: memKV(),
+		AI: {
+			async run(model, opts) {
+				seen = { model, messages: opts.messages };
+				return { choices: [{ message: { content: '{"letters":["A"],"text":"","reason":"x"}' } }] };
+			}
+		}
+	});
+	await (await post('/search', {
+		title: '圖片題：多圖',
+		type: 'single',
+		options: 'A. 甲\nB. 乙',
+		images: [PNG, PNG, PNG, PNG, 'not-an-image', 'https://example.com/a.png']
+	}, env3)).json();
+	const parts = seen.messages[1].content.filter((p) => p.type === 'image_url');
+	check('最多只送 3 張圖', parts.length === 3, 'got ' + parts.length);
+
+	// 圖片題不快取：兩次相同請求都要打模型
+	let calls = 0;
+	const env4 = makeEnv({
+		OCS_SETTINGS: memKV(),
+		AI: {
+			async run() {
+				calls++;
+				return { choices: [{ message: { content: '{"letters":["A"],"text":"","reason":"x"}' } }] };
+			}
+		}
+	});
+	await (await post('/search', { title: '圖片題：快取測試', type: 'single', options: 'A. 甲\nB. 乙', images: [PNG] }, env4)).json();
+	await (await post('/search', { title: '圖片題：快取測試', type: 'single', options: 'A. 甲\nB. 乙', images: [PNG] }, env4)).json();
+	check('圖片題不讀快取（呼叫 2 次）', calls === 2, 'calls=' + calls);
+}
+
 console.log(`\n結果：${pass} 通過 / ${fail} 失敗`);
 process.exit(fail ? 1 : 0);

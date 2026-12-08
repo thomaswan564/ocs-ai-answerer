@@ -69,3 +69,42 @@ OCS 對接的網站常常每次作答都打亂選項。本服務對此已作處�
 - 命中後按**當前選項**重新對應字母；
 - 選項措辭微調（`氧氣` → `氧氣（O2）`）採用模糊比對，覆蓋率 ≥60% 才重用；
 - 若擔心 OCS 本身也快取了舊字母，可於控制台把「答案格式」改為 `text`，讓腳本按文字比對。
+
+## 圖片題（選用）
+
+OCS 5.0 的「圖片題優化」會把題目／選項內的圖片轉成 base64，並透過
+`env.images`（base64 陣列）與 `env.suggestion_title`（圖片換成 `[圖片N]` 的文字）傳給題庫。
+
+本服務支援直接看圖作答，需要在題庫配置的 `data` 內加兩個「欄位解析器」：
+
+`json
+"data": {
+  "title": "${title}",
+  "type": "${type}",
+  "options": "${options}",
+  "images": { "handler": "return (env) => env.images" },
+  "suggestion_title": { "handler": "return (env) => env.suggestion_title" }
+}
+`
+
+> `images` 是陣列，不能寫成 `"${images}"`（會被轉成字串）；必須用 `handler` 直接取陣列。
+
+可直接用範例檔：
+- `examples/wrapper.gm.images.json`（Worker 版）
+- `examples/wrapper.local.images.json`（本機版）
+
+### 行為
+
+| 項目 | 說明 |
+| --- | --- |
+| 圖片數量 | 最多 3 張，每張約 2MB（超過會忽略） |
+| Cloudflare 模型 | 自動改用視覺模型 `visionModel`（預設 `@cf/meta/llama-4-scout-17b-16e-instruct`） |
+| 外部 API | 可用「外部 API 視覺模型」填寫，例如 `gpt-4o-mini`、`glm-4v-plus`；留空則沿用目前模型 |
+| 快取 | 圖片題**不讀也不寫快取**（圖片內容無法用標題比對） |
+| 關閉 | 控制台「圖片題」取消勾選後，只按文字作答 |
+
+### 注意
+
+- 必須在 OCS 內開啟「圖片題優化」，否則 `images` 為空。
+- 模型必須支援視覺輸入，純文字模型會回「無法解析模型輸出」或忽略圖片。
+- 圖片較多時 token 消耗與延遲都會上升。

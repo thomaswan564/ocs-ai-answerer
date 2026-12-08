@@ -58,6 +58,10 @@ const DEFAULT_CONFIG = {
 	temperature: 0,
 	maxTokens: 512,
 	answerFormat: 'text',
+	// 圖片題：把 OCS 傳來的圖片交給視覺模型（OpenAI 相容的 vision 模型）
+	visionEnabled: true,
+	// 留空表示沿用 model；例如 gpt-4o-mini / glm-4v / qwen-vl-max
+	visionModel: '',
 	port: 8787,
 	timeoutMs: 45000,
 	cache: true,
@@ -170,6 +174,42 @@ function optionTextList(options) {
 	return parseOptions(options).lines.map((l) => l.replace(/^[A-Za-z]\s*[.、．:：)）]\s*/, '').trim());
 }
 
+/** 圖片題上限：最多 3 張、每張約 2MB */
+const VISION_MAX_IMAGES = 3;
+const VISION_MAX_BYTES = 2 * 1024 * 1024;
+
+function normalizeImages(input) {
+	let list = input;
+	if (typeof list === 'string') {
+		const s = list.trim();
+		if (!s) return [];
+		try {
+			list = JSON.parse(s);
+		} catch {
+			list = [s];
+		}
+	}
+	if (!Array.isArray(list)) return [];
+
+	const out = [];
+	for (const item of list) {
+		if (out.length >= VISION_MAX_IMAGES) break;
+		let url = '';
+		if (typeof item === 'string') url = item.trim();
+		else if (item && typeof item === 'object') {
+			if (typeof item.data === 'string') {
+				const mime = item.mime || item.mimeType || 'image/png';
+				url = item.data.startsWith('data:') ? item.data : 'data:' + mime + ';base64,' + item.data;
+			} else if (typeof item.url === 'string') url = item.url.trim();
+			else if (typeof item.base64 === 'string') url = 'data:image/png;base64,' + item.base64;
+		}
+		if (!/^data:image\/(png|jpe?g|webp|gif);base64,/i.test(url)) continue;
+		if (url.length * 0.75 > VISION_MAX_BYTES) continue;
+		out.push(url);
+	}
+	return out;
+}
+
 function buildMessages(q, force) {
 	const { lines } = parseOptions(q.options);
 	const typeText = TYPE_TEXT[q.type] || '未知题型，按题目内容判断';
@@ -188,9 +228,18 @@ function buildMessages(q, force) {
 	if (force) {
 		user += ['', '【重要】无论题目是否完整都必须给出答案：letters 至少包含一个选项字母，不能为空。'].join('\n');
 	}
+
+	const imgs = Array.isArray(q.images) ? q.images.filter(Boolean) : [];
+	if (imgs.length) {
+		user += ['', '【圖片題】本題附有 ' + imgs.length + ' 張圖片，請先仔細看圖再作答；若圖片內容與文字描述不一致，以圖片為準。'].join('\n');
+	}
+
+	const system = { role: 'system', content: config.systemPrompt || DEFAULT_SYSTEM_PROMPT };
+	if (!imgs.length) return [system, { role: 'user', content: user }];
+
 	return [
-		{ role: 'system', content: config.systemPrompt || DEFAULT_SYSTEM_PROMPT },
-		{ role: 'user', content: user }
+		system,
+		{ role: 'user', content: [{ type: 'text', text: user }, ...imgs.map((url) => ({ type: 'image_url', image_url: { url } }))] }
 	];
 }
 
@@ -260,8 +309,9 @@ async function askModel(q, force = false) {
 	if (!config.apiKey) throw new Error('未配置 API Key：请在控制台填写');
 
 	const baseURL = String(config.baseURL || 'https://api.deepseek.com').replace(/\/+$/, '');
+	const hasImages = Array.isArray(q.images) && q.images.length > 0;
 	const body = {
-		model: config.model || 'deepseek-chat',
+		model: (hasImages && config.visionModel) || config.model || 'deepseek-chat',
 		temperature: Number(config.temperature ?? 0),
 		max_tokens: Number(config.maxTokens || 512),
 		messages: buildMessages(q, force)
@@ -299,6 +349,7 @@ async function askModel(q, force = false) {
 
 /** 三层保底：强制重问 → 默认选项 → 填空占位 */
 async function answerQuestion(q) {
+	if (Array.isArray(q.images) && q.images.length && config.visionEnabled === false) q = { ...q, images: [] };
 	const format = config.answerFormat || 'text';
 	let parsed = await askModel(q);
 	let answer = normalizeAnswer(parsed, q, format);
@@ -485,7 +536,12 @@ const server = http.createServer(async (req, res) => {
 		if (!title) return sendJson(res, 200, { code: 0, msg: '题目为空' });
 		const started = Date.now();
 		try {
-			const { answer, reason } = await answerQuestion({ title, type: String(body.type || 'single'), options: String(body.options || '') });
+			const { answer, reason } = await answerQuestion({
+				title,
+				type: String(body.type || 'single'),
+				options: String(body.options || ''),
+				images: normalizeImages(body.images)
+			});
 			return sendJson(res, 200, { code: 1, question: title, answer, reason, ms: Date.now() - started });
 		} catch (e) {
 			return sendJson(res, 200, { code: 0, msg: '试答失败：' + e.message });
@@ -505,16 +561,18 @@ const server = http.createServer(async (req, res) => {
 		const q = {
 			title,
 			type: String(params.type || '').trim(),
-			options: typeof params.options === 'string' ? params.options : JSON.stringify(params.options ?? '')
+			options: typeof params.options === 'string' ? params.options : JSON.stringify(params.options ?? ''),
+			images: normalizeImages(params.images ?? params.image ?? params.pics)
 		};
+		const hasImages = q.images.length > 0;
 		const key = cacheKeyOf(['v3', config.answerFormat, title, q.type, q.options].join('|'));
-		if (config.cache && cache[key]) {
+		if (config.cache && cache[key] && !hasImages) {
 			return sendJson(res, 200, { code: 1, question: rawTitle, answer: cache[key], cached: true });
 		}
 		try {
 			const { answer, reason } = await answerQuestion(q);
 			if (!answer) return sendJson(res, 200, { code: 0, msg: reason || 'AI 返回空答案' });
-			if (config.cache) {
+			if (config.cache && !hasImages) {
 				cache[key] = answer;
 				persistCache();
 			}

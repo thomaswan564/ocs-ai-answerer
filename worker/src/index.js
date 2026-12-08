@@ -141,6 +141,47 @@ function parseOptions(options) {
 	return { lines, map, lettered };
 }
 
+/** 圖片題上限：最多 3 張、每張約 2MB（base64 長度按 0.75 折算） */
+const VISION_MAX_IMAGES = 3;
+const VISION_MAX_BYTES = 2 * 1024 * 1024;
+
+/** 把 OCS 傳來的 images 統一成 data URL 陣列；不合法或過大的直接忽略 */
+function normalizeImages(input) {
+	let list = input;
+	if (typeof list === 'string') {
+		const s = list.trim();
+		if (!s) return [];
+		try {
+			list = JSON.parse(s);
+		} catch {
+			list = [s];
+		}
+	}
+	if (!Array.isArray(list)) return [];
+
+	const out = [];
+	for (const item of list) {
+		if (out.length >= VISION_MAX_IMAGES) break;
+		let url = '';
+		if (typeof item === 'string') {
+			url = item.trim();
+		} else if (item && typeof item === 'object') {
+			if (typeof item.data === 'string') {
+				const mime = item.mime || item.mimeType || 'image/png';
+				url = item.data.startsWith('data:') ? item.data : 'data:' + mime + ';base64,' + item.data;
+			} else if (typeof item.url === 'string') {
+				url = item.url.trim();
+			} else if (typeof item.base64 === 'string') {
+				url = 'data:image/png;base64,' + item.base64;
+			}
+		}
+		if (!/^data:image\/(png|jpe?g|webp|gif);base64,/i.test(url)) continue;
+		if (url.length * 0.75 > VISION_MAX_BYTES) continue;
+		out.push(url);
+	}
+	return out;
+}
+
 function parseParams(request, url, rawBody) {
 	const contentType = (request.headers.get('content-type') || '').toLowerCase();
 	const out = {};
@@ -192,6 +233,10 @@ function defaultSettings(env) {
 		voting: false,
 		votingModels: ['@cf/qwen/qwen3.8-27b', '@cf/meta/llama-3.3-70b-instruct-fp8-fast', '@cf/mistralai/mistral-small-3.1-24b-instruct'],
 		cache: true,
+		// 圖片題：把 OCS 傳來的圖片交給視覺模型
+		visionEnabled: true,
+		visionModel: env.CF_VISION_MODEL || '@cf/meta/llama-4-scout-17b-16e-instruct',
+		extVisionModel: env.AI_VISION_MODEL || '',
 		// 答题记录（错题本）：关掉后完全不写 KV，省配额
 		logEnabled: true,
 		// 自动清理：答题记录只保留最近 N 天（0 = 不按时间清理，仅保留 300 条上限）
@@ -268,7 +313,7 @@ function settingsSignature(s) {
 
 /* ----------------------------- 提示詞 ----------------------------- */
 
-function buildMessages(settings, { title, type, options, force }) {
+function buildMessages(settings, { title, type, options, force, images }) {
 	const { lines } = parseOptions(options);
 	const typeText = TYPE_TEXT[type] || '未知题型，按题目内容判断';
 	const optionsBlock = lines.length ? `\n${lines.join('\n')}` : '（无，填空题）';
@@ -295,9 +340,25 @@ function buildMessages(settings, { title, type, options, force }) {
 		].join('\n');
 	}
 
+	const imgs = Array.isArray(images) ? images.filter(Boolean) : [];
+	if (imgs.length) {
+		user += [
+			'',
+			'【圖片題】本題附有 ' + imgs.length + ' 張圖片，請先仔細看圖再作答；',
+			'若圖片內容與文字描述不一致，以圖片為準。'
+		].join('\n');
+	}
+
+	const system = { role: 'system', content: settings.systemPrompt || DEFAULT_SYSTEM_PROMPT };
+
+	if (!imgs.length) return [system, { role: 'user', content: user }];
+
 	return [
-		{ role: 'system', content: settings.systemPrompt || DEFAULT_SYSTEM_PROMPT },
-		{ role: 'user', content: user }
+		system,
+		{
+			role: 'user',
+			content: [{ type: 'text', text: user }, ...imgs.map((url) => ({ type: 'image_url', image_url: { url } }))]
+		}
 	];
 }
 
@@ -327,7 +388,8 @@ function extractJson(text) {
 }
 
 async function runWorkersAI(settings, q, model) {
-	const useModel = model || settings.cfModel;
+	const hasImages = Array.isArray(q.images) && q.images.length > 0;
+	const useModel = model || (hasImages ? settings.visionModel || '@cf/meta/llama-4-scout-17b-16e-instruct' : settings.cfModel);
 	const res = await env_AI(settings).run(useModel, {
 		messages: buildMessages(settings, q),
 		temperature: Number(settings.temperature ?? 0),
@@ -389,7 +451,7 @@ async function runExternalAI(settings, q, opts = {}) {
 	const baseURL = String(settings.baseURL || 'https://api.deepseek.com').replace(/\/+$/, '');
 	const maxTokens = Number(opts.maxTokens || settings.maxTokens || 512);
 	const body = {
-		model: settings.extModel || 'deepseek-chat',
+		model: opts.model || settings.extModel || 'deepseek-chat',
 		temperature: Number(settings.temperature ?? 0),
 		max_tokens: maxTokens,
 		messages: buildMessages(settings, q)
@@ -461,8 +523,16 @@ async function askVoting(settings, q) {
 }
 
 async function askAI(settings, q) {
+	const hasImages = Array.isArray(q.images) && q.images.length > 0;
+
+	// 控制台關掉「圖片題」時，忽略圖片，只按文字作答
+	if (hasImages && settings.visionEnabled === false) q = { ...q, images: [] };
+
 	const useExternal = settings.provider === 'external' && settings.apiKey;
-	if (useExternal) return runExternalAI(settings, q);
+	if (useExternal) {
+		const opts = Array.isArray(q.images) && q.images.length && settings.extVisionModel ? { model: settings.extVisionModel } : {};
+		return runExternalAI(settings, q, opts);
+	}
 
 	// 多模型投票優先（並行，多數決）
 	if (settings.voting) {
@@ -871,7 +941,9 @@ async function answerOne(settings, q, { useCache, cache, ctx }) {
 	//     命中後再用「選項覆蓋率 + 文字相似度」校驗，避免不同題目撞鍵。
 	const cacheKey = new Request(`https://cache.internal/answer/v8/${hash([normText(title), type, sig].join('|'))}`, { method: 'GET' });
 
-	if (useCache && settings.cache && cache) {
+	const hasImages = Array.isArray(q.images) && q.images.length > 0;
+
+	if (useCache && settings.cache && cache && !hasImages) {
 		const hit = await cache.match(cacheKey);
 		if (hit) {
 			const raw = await hit.text();
@@ -926,7 +998,7 @@ async function answerOne(settings, q, { useCache, cache, ctx }) {
 
 	if (!answer) return { code: 0, msg: parsed?.reason ? `AI 无法确定答案：${parsed.reason}` : 'AI 返回空答案' };
 
-	if (useCache && settings.cache && cache && ctx?.waitUntil) {
+	if (useCache && settings.cache && cache && ctx?.waitUntil && !hasImages) {
 		const texts = answerTexts(answer, q, format);
 		const record = { texts, options: optionTextList(options), answer, ts: Date.now(), forced: Boolean(note) };
 		ctx.waitUntil(cache.put(cacheKey, new Response(JSON.stringify(record), { headers: { 'Cache-Control': 'max-age=604800' } })));
@@ -1013,7 +1085,8 @@ async function handle(request, env, ctx) {
 			title,
 			rawTitle: String(body.title || ''),
 			type: String(body.type || 'single'),
-			options: String(body.options || '')
+			options: String(body.options || ''),
+			images: normalizeImages(body.images)
 		};
 		const started = Date.now();
 		try {
@@ -1309,7 +1382,8 @@ async function handle(request, env, ctx) {
 		title,
 		rawTitle,
 		type: String(params.type || '').trim(),
-		options: typeof params.options === 'string' ? params.options : JSON.stringify(params.options ?? '')
+		options: typeof params.options === 'string' ? params.options : JSON.stringify(params.options ?? ''),
+		images: normalizeImages(params.images ?? params.image ?? params.pics)
 	};
 
 	const settings = await loadSettings(env);
@@ -1329,6 +1403,7 @@ async function handle(request, env, ctx) {
 				title,
 				type: q.type,
 				options: q.options.slice(0, 400),
+				images: q.images ? q.images.length : 0,
 				answer: res.answer,
 				reason: res.reason || '',
 				model: modelLabel,

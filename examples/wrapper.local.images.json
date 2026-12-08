@@ -1,0 +1,19 @@
+[
+  {
+    "name": "AI 題庫（本機，含圖片題）",
+    "homepage": "http://127.0.0.1:8787/health",
+    "url": "http://127.0.0.1:8787/search",
+    "method": "post",
+    "contentType": "json",
+    "type": "GM_xmlhttpRequest",
+    "headers": { "Content-Type": "application/json" },
+    "data": {
+      "title": "${title}",
+      "type": "${type}",
+      "options": "${options}",
+      "images": { "handler": "return (env) => env.images" },
+      "suggestion_title": { "handler": "return (env) => env.suggestion_title" }
+    },
+    "handler": "return (res) => { if (typeof res === 'string') { try { res = JSON.parse(res); } catch (e) { return ['AI 題庫回傳非 JSON：' + String(res).slice(0, 80), undefined]; } } if (!res) return undefined; if (res.code === 1 && res.answer) return [res.question || undefined, res.answer]; return [res.msg || 'AI 題庫請求失敗', undefined]; };"
+  }
+]
