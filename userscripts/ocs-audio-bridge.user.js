@@ -1,41 +1,36 @@
 // ==UserScript==
 // @name         OCS 音頻橋接（把 audio 網址塞進題目）
 // @namespace    https://thomaswan.uk/
-// @version      1.0.0
-// @description  為 OCS 網課助手而寫的小工具：把頁面 <audio> 的音頻網址補進題目文字，讓 AI 題庫可以抓取並轉錄（聽力題用）。
+// @version      1.1.0
+// @description  為 OCS 網課助手而寫：把頁面音頻網址補進題目文字，讓 AI 題庫抓取並轉錄（聽力題用）。
 // @author       Thomas Wan
 // @match        *://*.chaoxing.com/*
 // @match        *://*.edu.cn/*
 // @match        *://*.icve.com.cn/*
+// @match        *://*.zhihuishu.com/*
 // @grant        none
 // ==/UserScript==
 
 /**
- * 為甚麼需要這個腳本
- * ------------------------------------------------------------------
- * OCS 的 AnswererWrapper 只會傳 title / options / type / images，
- * **不會傳 audio**（見 packages/core/.../answer.wrapper.handler.ts 的 env）。
- * 所以聽力題的音頻，題庫永遠拿不到。
+ * OCS 的題庫接口沒有 audio 欄位（只有 title / options / type / images），
+ * 所以聽力題音頻必須由頁面「補」進題目文字。
  *
- * 這個腳本的做法：
- *   1. 找出頁面上的 <audio>（或其 <source>）的網址
- *   2. 把「音頻 https://...mp3」補進題目文字（預設隱形，不影響畫面）
- *   3. OCS 抓題目時就會連同音頻網址一起送出 → 題庫自動抓取 + Whisper 轉錄
- *
- * 如果自動注入沒生效，把滑鼠移到題目上按 Alt+A 手動注入。
+ * 這個版本會：
+ *   1. 掃 <audio>、<source>、data-src 屬性
+ *   2. 攔 XHR / fetch，捕捉任何 .mp3/.m4a/.wav/.ogg 請求
+ *   3. 掃同源 iframe 內的 audio
+ *   4. 右下角顯示狀態徽章（找到幾個、是否已注入）
+ *   5. Alt+A 手動注入
  */
 
 (function () {
   'use strict';
 
+  const VERSION = '1.1.0';
   const CONFIG = {
-    // 額外標記，讓題庫認得（保持 "音頻 <url>" 格式即可）
     label: '音頻',
-    // 注入後是否隱形（true = 不影響閱讀）
     hidden: true,
-    // 沒有 audio 元素時，是否嘗試從常見播放器 iframe 猜（通常失敗，預設關）
-    tryIframe: false,
-    // 題目容器選擇器（依序嘗試，第一個符合的優先）
+    debug: true,
     titleSelectors: [
       '.Zy_TItle .clearfix',
       '.Zy_TItle',
@@ -46,153 +41,205 @@
       '.mark_item .clearfix',
       '.mark_item',
       '.subject_describe',
-      '.topic_title'
-    ],
-    debug: true
+      '.topic_title',
+      '.question-title',
+      '.stem'
+    ]
   };
 
   const MARK = 'data-ocs-audio';
+  const AUDIO_RE = /^https?:\/\/[^\s"'<>]+?\.(?:mp3|m4a|wav|ogg|flac|aac|opus)(?:\?[^\s"'<>]*)?$/i;
 
-  const log = (...args) => CONFIG.debug && console.log('%c[OCS 音頻橋接]', 'color:#0071e3', ...args);
+  const log = (...a) => CONFIG.debug && console.log('%c[音頻橋接]', 'color:#0071e3', ...a);
 
-  /* ---------------- 1. 收集音頻網址 ---------------- */
+  const found = new Set(); // 收集到的音頻網址
+  let injectedUrl = '';
 
-  function collectAudioUrls() {
-    const urls = new Set();
-
-    document.querySelectorAll('audio').forEach((el) => {
-      if (el.currentSrc) urls.add(el.currentSrc);
-      if (el.src) urls.add(el.src);
-      el.querySelectorAll('source[src]').forEach((s) => urls.add(s.src));
-    });
-
-    // 有些平台把音頻放在隱藏 player 的屬性裡
-    document.querySelectorAll('[data-src*=".mp3"], [data-url*=".mp3"], [data-audio]').forEach((el) => {
-      const v = el.getAttribute('data-src') || el.getAttribute('data-url') || el.getAttribute('data-audio');
-      if (v && /\.(mp3|wav|m4a|ogg|flac|aac)/i.test(v)) urls.add(v);
-    });
-
-    return [...urls].filter((u) => /^https?:/i.test(u) && /\.(mp3|wav|m4a|ogg|flac|aac|opus)(\?|$)/i.test(u));
-  }
-
-  /* ---------------- 2. 找題目容器 ---------------- */
-
-  function findTitleElement() {
-    for (const sel of CONFIG.titleSelectors) {
-      const nodes = [...document.querySelectorAll(sel)].filter(isVisible);
-      if (nodes.length) {
-        // 取最靠近畫面中央／最靠上的一個
-        return nodes.sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top)[0];
-      }
+  /* ---------- 徽章 ---------- */
+  const badge = document.createElement('div');
+  badge.style.cssText =
+    'position:fixed;right:12px;bottom:12px;z-index:2147483647;font:12px/1.5 -apple-system,sans-serif;' +
+    'background:rgba(0,0,0,.78);color:#fff;padding:6px 10px;border-radius:8px;cursor:pointer;user-select:none;';
+  badge.title = '點一下可手動注入音頻網址（或按 Alt+A）';
+  badge.onclick = () => manualInject();
+  function renderBadge() {
+    const state = injectedUrl ? '✅ 已注入' : found.size ? '⏳ 待注入' : '❌ 未找到音頻';
+    badge.textContent = '音頻橋接 v' + VERSION + '：' + state + (found.size ? '（' + found.size + '）' : '');
+    if (!document.body.contains(badge)) {
+      (document.body || document.documentElement).appendChild(badge);
     }
-
-    // 兜底：找包含空格底線的區塊
-    const candidates = [...document.querySelectorAll('div, p, section')].filter((el) => {
-      if (!isVisible(el)) return false;
-      const t = el.textContent || '';
-      return /_{3,}|（\s*）|\(\s*\)/.test(t) && t.length < 800;
-    });
-    return candidates[0] || null;
   }
 
-  function isVisible(el) {
+  /* ---------- 收集 ---------- */
+  function addUrl(u) {
+    if (!u) return;
+    if (!AUDIO_RE.test(u)) return;
+    if (found.has(u)) return;
+    found.add(u);
+    log('發現音頻', u);
+    renderBadge();
+    schedule();
+  }
+
+  function scanMedia(root) {
+    if (!root || !root.querySelectorAll) return;
+    root.querySelectorAll('audio').forEach((el) => {
+      if (el.currentSrc) addUrl(el.currentSrc);
+      if (el.src) addUrl(el.src);
+      el.querySelectorAll('source[src]').forEach((s) => addUrl(s.src));
+    });
+    root.querySelectorAll('[data-src],[data-url],[data-audio],[data-mp3]').forEach((el) => {
+      ['data-src', 'data-url', 'data-audio', 'data-mp3'].forEach((k) => {
+        const v = el.getAttribute(k);
+        if (v && AUDIO_RE.test(v)) addUrl(v);
+      });
+    });
+  }
+
+  function scanIframes() {
+    document.querySelectorAll('iframe').forEach((f) => {
+      try {
+        const doc = f.contentDocument; // 跨域會 throw
+        if (doc) scanMedia(doc);
+      } catch {}
+    });
+  }
+
+  /* ---------- 攔網絡請求 ---------- */
+  const origOpen = XMLHttpRequest.prototype.open;
+  XMLHttpRequest.prototype.open = function (method, url) {
+    try {
+      if (url && /\.(mp3|m4a|wav|ogg|flac|aac|opus)(\?|$)/i.test(String(url))) addUrl(String(url));
+    } catch {}
+    return origOpen.apply(this, arguments);
+  };
+
+  const origFetch = window.fetch;
+  if (origFetch) {
+    window.fetch = function (input) {
+      try {
+        const u = typeof input === 'string' ? input : input && input.url;
+        if (u && /\.(mp3|m4a|wav|ogg|flac|aac|opus)(\?|$)/i.test(u)) addUrl(u);
+      } catch {}
+      return origFetch.apply(this, arguments);
+    };
+  }
+
+  /* ---------- 找題目容器 ---------- */
+  function visible(el) {
     const r = el.getBoundingClientRect();
     return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden';
   }
 
-  /* ---------------- 3. 注入 ---------------- */
+  function findTitleElement() {
+    for (const sel of CONFIG.titleSelectors) {
+      const nodes = [...document.querySelectorAll(sel)].filter(visible);
+      if (nodes.length) return nodes.sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top)[0];
+    }
+    const cand = [...document.querySelectorAll('div, p, section')].filter(
+      (el) => visible(el) && /_{3,}|（\s*）|\(\s*\)/.test(el.textContent || '') && (el.textContent || '').length < 900
+    );
+    return cand[0] || null;
+  }
 
+  /* ---------- 注入 ---------- */
   function inject(url) {
     const title = findTitleElement();
     if (!title) {
-      log('找不到題目容器，請把滑鼠移到題目上按 Alt+A');
+      log('找不到題目容器');
+      renderBadge();
       return false;
     }
-
     document.querySelectorAll('[' + MARK + ']').forEach((n) => n.remove());
-
     const span = document.createElement('span');
     span.setAttribute(MARK, '1');
     span.textContent = ' ' + CONFIG.label + ' ' + url + ' ';
-    if (CONFIG.hidden) {
-      span.style.cssText = 'font-size:0;line-height:0;color:transparent;opacity:0;';
-    }
+    if (CONFIG.hidden) span.style.cssText = 'font-size:0;line-height:0;color:transparent;opacity:0;';
     title.appendChild(span);
-
-    log('已把音頻網址補進題目：', url);
+    injectedUrl = url;
+    log('已注入', url);
+    renderBadge();
     return true;
   }
 
-  function tryInject() {
-    const urls = collectAudioUrls();
-    if (!urls.length) return false;
-    // 已經注入過同一條就跳過
-    const existing = document.querySelector('[' + MARK + ']');
-    if (existing && existing.textContent.includes(urls[0])) return true;
-    return inject(urls[0]);
+  function manualInject() {
+    scanMedia(document);
+    scanIframes();
+    const url = [...found][0] || window.__ocsAudioSrc;
+    if (!url) {
+      alert('找不到音頻網址。\n請先按一下播放，或在 Console 執行：document.querySelectorAll("audio").length');
+      return;
+    }
+    inject(url);
   }
 
-  /* ---------------- 4. 監聽（音頻可能是後加載的） ---------------- */
+  function tryInject() {
+    if (injectedUrl && document.querySelector('[' + MARK + ']')) return true;
+    scanMedia(document);
+    scanIframes();
+    renderBadge();
+    if (!found.size) return false;
+    return inject([...found][0]);
+  }
 
+  /* ---------- 排程 ---------- */
   let timer = null;
   function schedule() {
     clearTimeout(timer);
     timer = setTimeout(() => {
-      if (!tryInject()) {
-        // 還沒看到 audio，稍後再試
-        setTimeout(schedule, 1500);
-      }
-    }, 800);
+      if (!tryInject()) setTimeout(schedule, 1500);
+    }, 600);
   }
 
-  const observer = new MutationObserver(() => schedule());
-  observer.observe(document.documentElement, { childList: true, subtree: true });
+  new MutationObserver(() => schedule()).observe(document.documentElement, { childList: true, subtree: true });
 
-  // 攔截 Audio 建構與 play，記住網址（有些播放器用 JS 設 src，DOM 上讀不到）
-  const OriginalAudio = window.Audio;
+  // 攔 Audio / play（有些播放器不把 src 寫進 DOM）
+  const OA = window.Audio;
   window.Audio = function (src) {
-    const a = new OriginalAudio(src);
-    if (src) window.__ocsAudioSrc = src;
+    const a = new OA(src);
+    if (src) {
+      window.__ocsAudioSrc = src;
+      addUrl(String(src));
+    }
     return a;
   };
-  window.Audio.prototype = OriginalAudio.prototype;
+  window.Audio.prototype = OA.prototype;
 
-  const originalPlay = HTMLMediaElement.prototype.play;
+  const op = HTMLMediaElement.prototype.play;
   HTMLMediaElement.prototype.play = function () {
     if (this.tagName === 'AUDIO') {
-      if (this.currentSrc) window.__ocsAudioSrc = this.currentSrc;
-      if (this.src) window.__ocsAudioSrc = this.src;
+      if (this.currentSrc) addUrl(this.currentSrc);
+      if (this.src) addUrl(this.src);
       schedule();
     }
-    return originalPlay.apply(this, arguments);
+    return op.apply(this, arguments);
   };
 
-  // 手動注入：Alt+A
   document.addEventListener(
     'keydown',
     (e) => {
-      if (!e.altKey || e.key.toLowerCase() !== 'a') return;
-      const urls = collectAudioUrls();
-      const url = urls[0] || window.__ocsAudioSrc;
-      if (!url) {
-        alert('找不到音頻網址：請先按播放');
-        return;
+      if (e.altKey && e.key.toLowerCase() === 'a') {
+        e.preventDefault();
+        manualInject();
       }
-      inject(url);
-      e.preventDefault();
     },
     true
   );
 
-  /* ---------------- 5. 啟動 ---------------- */
-
   window.addEventListener('load', () => {
+    scanMedia(document);
+    scanIframes();
+    renderBadge();
     schedule();
-    log('已啟動，會自動把 <audio> 網址補進題目（Alt+A 可手動）');
+    log('v' + VERSION + ' 已啟動；Alt+A 可手動注入');
   });
 
-  // 頁面切題（SPA）時重試
   setInterval(() => {
-    if (!document.querySelector('[' + MARK + ']')) tryInject();
+    if (!document.querySelector('[' + MARK + ']')) {
+      scanMedia(document);
+      scanIframes();
+      tryInject();
+    }
+    renderBadge();
   }, 4000);
 })();
