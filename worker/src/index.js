@@ -505,6 +505,8 @@ function defaultSettings(env) {
 		voting: false,
 		votingModels: ['@cf/qwen/qwen3.8-27b', '@cf/meta/llama-3.3-70b-instruct-fp8-fast', '@cf/mistralai/mistral-small-3.1-24b-instruct'],
 		cache: true,
+		// 填空題專用模型（留空＝沿用主模型）；思考型模型容易截斷，建議填非思考模型
+		completionModel: env.COMPLETION_MODEL || '',
 		// 聽力題：抓音頻 → Whisper 轉錄 → 當文字作答
 		audioEnabled: true,
 		transcribeModel: env.CF_TRANSCRIBE_MODEL || '@cf/openai/whisper-large-v3-turbo',
@@ -605,10 +607,13 @@ function countBlanks(text) {
 /** 填空答案清理：去引號、去尾標點、用 # 連接多個空 */
 function cleanCompletionText(text) {
 	return String(text || '')
-		.split(/\s*#\s*/)
+		.split(/\s*(?:#|\r?\n|；|;)\s*/)
 		.map((part) =>
 			part
 				.trim()
+				// 去掉「1. 」「(2)」「③」這類編號
+				.replace(/^[（(]?\d{1,2}[)）.、:：]\s*/, '')
+				.replace(/^[①-⑳]\s*/, '')
 				.replace(/^[\s"'“”「」『』]+/, '')
 				.replace(/[\s"'“”「」『』]+$/, '')
 				.replace(/[。．.；;，,]+$/, '')
@@ -641,9 +646,10 @@ function buildMessages(settings, { title, type, options, force, images, transcri
 		user += [
 			'',
 			blanks > 1
-				? '【多空填空】本題有 ' + blanks + ' 個空，請按題目順序給出剛好 ' + blanks + ' 個答案，用 # 分隔（例：答案1#答案2）。'
+				? '【多空填空】本題有 ' + blanks + ' 個空，請按題目順序給出剛好 ' + blanks + ' 個答案，全部放在同一行並用 # 分隔（例：答案1#答案2#答案3）。'
 				: '【填空】只寫答案本身。',
-			'每個空只寫答案本身：不要加連字號、引號、句號或多餘空格；英文片語用空格分隔（first aid，不要寫成 first-aid）。'
+			'每個空只寫答案本身：不要加連字號、引號、句號或多餘空格；英文片語用空格分隔（first aid，不要寫成 first-aid）。',
+			'不要用換行、不要編號（1. 2.）、不要加說明文字。'
 		].join('\n');
 	}
 
@@ -861,6 +867,7 @@ async function askAI(settings, q) {
 		if (q.type === 'completion' || (Array.isArray(q.images) && q.images.length)) {
 			opts.maxTokens = Math.max(Number(settings.maxTokens || 512), 1024);
 		}
+		if (q.type === 'completion' && settings.completionModel) opts.model = settings.completionModel;
 		return runExternalAI(settings, q, opts);
 	}
 
@@ -875,8 +882,9 @@ async function askAI(settings, q) {
 	}
 
 	let primary;
+	const cfModelOverride = q.type === 'completion' && settings.completionModel ? settings.completionModel : null;
 	try {
-		primary = await runWorkersAI(settings, q);
+		primary = await runWorkersAI(settings, q, cfModelOverride || undefined);
 	} catch (e) {
 		primary = await runWorkersAI(settings, q, settings.cfFallback);
 	}

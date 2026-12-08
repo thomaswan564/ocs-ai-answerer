@@ -623,5 +623,39 @@ console.log('21) 外部語音轉錄（OpenAI 相容 /audio/transcriptions）');
 	globalThis.fetch = realFetch;
 }
 
+console.log('22) 填空答案格式（換行／編號）＋ 填空專用模型');
+{
+	// 模型用換行 + 編號回四個答案 → 要變成 # 分隔
+	const env = makeEnv({
+		OCS_SETTINGS: memKV(),
+		AI: {
+			async run() {
+				return { choices: [{ message: { content: JSON.stringify({ letters: [], text: '1. play tennis\n2. my ankle\n3) going to do\n④ a bandage', reason: '補全' }) } }] };
+			}
+		}
+	});
+	const r = await (await post('/search', {
+		title: 'Listen and complete the conversation. (1) ______ (2) ______ (3) ______ (4) ______',
+		type: 'completion',
+		options: ''
+	}, env)).json();
+	check('換行與編號被轉成 #', r.code === 1 && r.answer === 'play tennis#my ankle#going to do#a bandage', JSON.stringify(r).slice(0, 200));
+
+	// 填空專用模型：Cloudflare 模式下應改用 completionModel
+	let usedModel = '';
+	const env2 = makeEnv({
+		OCS_SETTINGS: memKV(),
+		AI: {
+			async run(model) {
+				usedModel = model;
+				return { choices: [{ message: { content: '{"letters":[],"text":"答案","reason":"x"}' } }] };
+			}
+		}
+	});
+	await (await post('/api/settings', { completionModel: '@cf/qwen/qwen3.8-27b' }, env2)).json();
+	await (await post('/search', { title: '填空測試 ______', type: 'completion', options: '' }, env2)).json();
+	check('填空題改用 completionModel', usedModel === '@cf/qwen/qwen3.8-27b', usedModel);
+}
+
 console.log(`\n結果：${pass} 通過 / ${fail} 失敗`);
 process.exit(fail ? 1 : 0);
