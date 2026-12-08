@@ -182,6 +182,96 @@ function normalizeImages(input) {
 	return out;
 }
 
+/** 從題目／選項文字裡找出圖片網址（OCS 未開圖片題優化時，圖片會以 URL 形式留在文字中） */
+function extractImageUrls(text) {
+	const s = String(text || '');
+	const re = /https?:\/\/[^\s"'<>()]+?\.(?:png|jpe?g|webp|gif)(?:\?[^\s"'<>()]*)?/gi;
+	const found = s.match(re) || [];
+	const out = [];
+	for (const u of found) {
+		const clean = u.replace(/[.,;:]+$/, '');
+		if (!out.includes(clean)) out.push(clean);
+		if (out.length >= VISION_MAX_IMAGES) break;
+	}
+	return out;
+}
+
+/** 阻擋內網位址，避免 SSRF */
+function isSafeImageUrl(raw) {
+	try {
+		const u = new URL(raw);
+		if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
+		const host = u.hostname.toLowerCase();
+		if (host === 'localhost' || host.endsWith('.local')) return false;
+		if (/^\d+\.\d+\.\d+\.\d+$/.test(host)) {
+			const [a, b] = host.split('.').map(Number);
+			if (a === 10 || a === 127 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31) || (a === 169 && b === 254)) {
+				return false;
+			}
+		}
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+/** 伺服器端抓圖 → data URL；失敗回 null（不影響文字作答） */
+async function fetchImageAsDataUrl(raw) {
+	if (!isSafeImageUrl(raw)) return null;
+	const controller = new AbortController();
+	const timer = setTimeout(() => controller.abort(), 6000);
+	try {
+		// 部分圖床（超星等）會檢查 Referer；帶上同網域或常見來源
+		const referer = (() => {
+			try {
+				const h = new URL(raw).hostname;
+				if (h.endsWith('chaoxing.com')) return 'https://mooc1.chaoxing.com/';
+				return new URL(raw).origin + '/';
+			} catch {
+				return '';
+			}
+		})();
+		const res = await fetch(raw, {
+			signal: controller.signal,
+			headers: {
+				'User-Agent':
+					'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+				Accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
+				'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
+				Referer: referer
+			}
+		});
+		if (!res.ok) {
+			console.log('[image] fetch failed', res.status, raw.slice(0, 120));
+			return null;
+		}
+		const type = (res.headers.get('content-type') || '').toLowerCase();
+		if (!type.startsWith('image/')) return null;
+		const buf = await res.arrayBuffer();
+		if (buf.byteLength > VISION_MAX_BYTES) return null;
+		const bytes = new Uint8Array(buf);
+		let binary = '';
+		const chunk = 0x8000;
+		for (let i = 0; i < bytes.length; i += chunk) {
+			binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+		}
+		return 'data:' + type.split(';')[0] + ';base64,' + btoa(binary);
+	} catch {
+		return null;
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
+/** 沒有 images 時，嘗試從題目／選項內的圖片網址補救（最多 2 張） */
+async function resolveImagesFromText(q) {
+	if (Array.isArray(q.images) && q.images.length) return q.images;
+	const urls = extractImageUrls([q.title, q.options].filter(Boolean).join('\n')).slice(0, 2);
+	if (!urls.length) return [];
+	const results = await Promise.all(urls.map((u) => fetchImageAsDataUrl(u)));
+	return results.filter(Boolean);
+}
+
 function parseParams(request, url, rawBody) {
 	const contentType = (request.headers.get('content-type') || '').toLowerCase();
 	const out = {};
@@ -1088,6 +1178,12 @@ async function handle(request, env, ctx) {
 			options: String(body.options || ''),
 			images: normalizeImages(body.images)
 		};
+		if (!q.images.length) {
+			try {
+				q.images = await resolveImagesFromText(q);
+			} catch {}
+		}
+
 		const started = Date.now();
 		try {
 			const res = await answerOne(settings, q, { useCache: false, cache, ctx });
@@ -1385,6 +1481,12 @@ async function handle(request, env, ctx) {
 		options: typeof params.options === 'string' ? params.options : JSON.stringify(params.options ?? ''),
 		images: normalizeImages(params.images ?? params.image ?? params.pics)
 	};
+
+	if (!q.images.length) {
+		try {
+			q.images = await resolveImagesFromText(q);
+		} catch {}
+	}
 
 	const settings = await loadSettings(env);
 	const modelLabel = settings.provider === 'external' && settings.apiKey

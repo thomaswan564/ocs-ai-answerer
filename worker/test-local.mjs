@@ -474,5 +474,49 @@ console.log('17) 圖片題');
 	check('圖片題不讀快取（呼叫 2 次）', calls === 2, 'calls=' + calls);
 }
 
+console.log('18) 圖片網址補救（OCS 未開圖片優化時）');
+{
+	const realFetch = globalThis.fetch;
+	const fetched = [];
+	globalThis.fetch = async (input) => {
+		const url = typeof input === 'string' ? input : input.url;
+		fetched.push(url);
+		// 回一張 1x1 PNG
+		const bytes = Uint8Array.from(
+			Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64')
+		);
+		return new Response(bytes, { status: 200, headers: { 'content-type': 'image/png' } });
+	};
+
+	let seen = null;
+	const env = makeEnv({
+		OCS_SETTINGS: memKV(),
+		AI: {
+			async run(model, opts) {
+				seen = { model, messages: opts.messages };
+				return { choices: [{ message: { content: '{"letters":["A"],"text":"","reason":"看圖"}' } }] };
+			}
+		}
+	});
+
+	const title = '【Fill in the Blank】 https://p.ananas.chaoxing.com/star3/origin/cf7474e95cf1565fb7334ef6ad4e11ca.png';
+	const r = await (await post('/search', { title, type: 'single', options: 'A. 甲\nB. 乙' }, env)).json();
+
+	check('文字含圖片網址也能作答', r.code === 1, JSON.stringify(r).slice(0, 160));
+	check('有去抓那個圖片網址', fetched.some((u) => u.includes('p.ananas.chaoxing.com')), fetched.join(','));
+	check('抓到的圖變成 image_url 區塊', Array.isArray(seen.messages[1].content) && seen.messages[1].content.some((p) => p.type === 'image_url'), '');
+
+	// 內網位址要被擋掉
+	fetched.length = 0;
+	const env2 = makeEnv({
+		OCS_SETTINGS: memKV(),
+		AI: { async run() { return { choices: [{ message: { content: '{"letters":["A"],"text":"","reason":"x"}' } }] }; } }
+	});
+	await (await post('/search', { title: '內網測試 http://127.0.0.1/a.png', type: 'single', options: 'A. 甲\nB. 乙' }, env2)).json();
+	check('不抓內網位址', !fetched.some((u) => u.includes('127.0.0.1')), fetched.join(','));
+
+	globalThis.fetch = realFetch;
+}
+
 console.log(`\n結果：${pass} 通過 / ${fail} 失敗`);
 process.exit(fail ? 1 : 0);
