@@ -454,6 +454,14 @@
 	const MODELS = __MODELS__;
 	const $ = (id) => document.getElementById(id);
 	let token = localStorage.getItem('ocs_token') || '__TOKEN__';
+	// ?token=... 直接登入（方便截圖與分享連結）
+	{
+		const qsToken = new URLSearchParams(location.search).get('token');
+		if (qsToken) {
+			token = qsToken;
+			localStorage.setItem('ocs_token', qsToken);
+		}
+	}
 	let settings = null;
 	let logEntries = [];
 	let stats = null;
