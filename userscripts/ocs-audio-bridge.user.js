@@ -1,50 +1,93 @@
 // ==UserScript==
-// @name         OCS 音頻橋接（把 audio 網址塞進題目）
+// @name         OCS 音頻橋接（多平台）
 // @namespace    https://thomaswan.uk/
-// @version      1.1.0
-// @description  為 OCS 網課助手而寫：把頁面音頻網址補進題目文字，讓 AI 題庫抓取並轉錄（聽力題用）。
+// @version      2.0.0
+// @description  為 OCS 網課助手而寫：把多個網課平台的音頻網址補進題目文字，讓 AI 題庫抓取並轉錄（聽力題用）。
 // @author       Thomas Wan
 // @match        *://*.chaoxing.com/*
-// @match        *://*.edu.cn/*
+// @match        *://*.xuexitong.com/*
 // @match        *://*.icve.com.cn/*
 // @match        *://*.zhihuishu.com/*
+// @match        *://*.icourse163.org/*
+// @match        *://*.xuetangx.com/*
+// @match        *://*.yuketang.cn/*
+// @match        *://*.cmu.edu.cn/*
+// @match        *://*.nju.edu.cn/*
+// @match        *://*.edu.cn/*
 // @grant        none
 // ==/UserScript==
 
 /**
  * OCS 的題庫接口沒有 audio 欄位（只有 title / options / type / images），
- * 所以聽力題音頻必須由頁面「補」進題目文字。
+ * 所以聽力題的音頻永遠傳不到題庫。這支腳本負責把音頻網址「補」進題目文字。
  *
- * 這個版本會：
- *   1. 掃 <audio>、<source>、data-src 屬性
- *   2. 攔 XHR / fetch，捕捉任何 .mp3/.m4a/.wav/.ogg 請求
- *   3. 掃同源 iframe 內的 audio
- *   4. 右下角顯示狀態徽章（找到幾個、是否已注入）
- *   5. Alt+A 手動注入
+ * 多平台策略：
+ *   1. 先認平台（hostname），用該平台的題目容器選擇器
+ *   2. 認不出就用通用選擇器 + 文字特徵（含 ___ 或 （ ）的區塊）
+ *   3. 音頻來源：<audio> / <source> / data-* 屬性 / XHR 與 fetch 攔截 / 同源 iframe
+ *   4. 右下角徽章顯示狀態，點一下或 Alt+A 可手動注入
  */
 
 (function () {
   'use strict';
 
-  const VERSION = '1.1.0';
+  const VERSION = '2.0.0';
+
+  /* ---------------- 平台定義 ---------------- */
+
+  const PLATFORMS = [
+    {
+      id: 'chaoxing',
+      name: '超星／學習通',
+      test: /(^|\.)(chaoxing\.com|xuexitong\.com)$/i,
+      selectors: ['.Zy_TItle .clearfix', '.Zy_TItle', '.TiMu .clearfix', '.TiMu', '.questionLi .mark_name', '.questionLi', '.mark_item']
+    },
+    {
+      id: 'icve',
+      name: '智慧職教',
+      test: /(^|\.)icve\.com\.cn$/i,
+      selectors: ['.e-q-body', '.question-content', '.questionLi', '.mark_item', '.q_content']
+    },
+    {
+      id: 'zhihuishu',
+      name: '智慧樹',
+      test: /(^|\.)zhihuishu\.com$/i,
+      selectors: ['.subject_describe', '.topic_title', '.question-content', '.examPaper_subject']
+    },
+    {
+      id: 'icourse163',
+      name: '中國大學 MOOC',
+      test: /(^|\.)icourse163\.org$/i,
+      selectors: ['.j-question', '.u-question', '.m-question', '.question']
+    },
+    {
+      id: 'xuetangx',
+      name: '學堂在線',
+      test: /(^|\.)xuetangx\.com$/i,
+      selectors: ['.problem', '.question', '.problem-statement']
+    },
+    {
+      id: 'yuketang',
+      name: '雨課堂',
+      test: /(^|\.)yuketang\.cn$/i,
+      selectors: ['.problem', '.question-item', '.question']
+    },
+    {
+      id: 'generic',
+      name: '通用',
+      test: /.*/,
+      selectors: ['[class*="question"]', '[class*="timu"]', '[class*="subject"]', '[class*="stem"]', '[class*="title"]']
+    }
+  ];
+
+  const platform = PLATFORMS.find((p) => p.test.test(location.hostname)) || PLATFORMS[PLATFORMS.length - 1];
+
   const CONFIG = {
     label: '音頻',
     hidden: true,
     debug: true,
-    titleSelectors: [
-      '.Zy_TItle .clearfix',
-      '.Zy_TItle',
-      '.TiMu .clearfix',
-      '.TiMu',
-      '.questionLi .mark_name',
-      '.questionLi',
-      '.mark_item .clearfix',
-      '.mark_item',
-      '.subject_describe',
-      '.topic_title',
-      '.question-title',
-      '.stem'
-    ]
+    // 額外的通用選擇器（會排在平台選擇器之後）
+    extraSelectors: ['.subject_describe', '.topic_title', '.question-title', '.stem', '.problem-statement']
   };
 
   const MARK = 'data-ocs-audio';
@@ -52,46 +95,48 @@
 
   const log = (...a) => CONFIG.debug && console.log('%c[音頻橋接]', 'color:#0071e3', ...a);
 
-  const found = new Set(); // 收集到的音頻網址
+  const found = new Map(); // url -> 來源說明
   let injectedUrl = '';
+  let injectedOn = null;
 
-  /* ---------- 徽章 ---------- */
+  /* ---------------- 狀態徽章 ---------------- */
+
   const badge = document.createElement('div');
   badge.style.cssText =
-    'position:fixed;right:12px;bottom:12px;z-index:2147483647;font:12px/1.5 -apple-system,sans-serif;' +
-    'background:rgba(0,0,0,.78);color:#fff;padding:6px 10px;border-radius:8px;cursor:pointer;user-select:none;';
-  badge.title = '點一下可手動注入音頻網址（或按 Alt+A）';
-  badge.onclick = () => manualInject();
+    'position:fixed;right:12px;bottom:12px;z-index:2147483647;font:12px/1.5 -apple-system,"Segoe UI","PingFang TC",sans-serif;' +
+    'background:rgba(0,0,0,.8);color:#fff;padding:6px 10px;border-radius:8px;cursor:pointer;user-select:none;box-shadow:0 4px 16px rgba(0,0,0,.3)';
+  badge.title = '點一下手動注入音頻網址（或按 Alt+A）';
+  badge.addEventListener('click', () => manualInject());
+
   function renderBadge() {
     const state = injectedUrl ? '✅ 已注入' : found.size ? '⏳ 待注入' : '❌ 未找到音頻';
-    badge.textContent = '音頻橋接 v' + VERSION + '：' + state + (found.size ? '（' + found.size + '）' : '');
-    if (!document.body.contains(badge)) {
-      (document.body || document.documentElement).appendChild(badge);
-    }
+    badge.textContent = platform.name + ' · ' + state + (found.size ? '（' + found.size + '）' : '');
+    if (document.body && !badge.isConnected) document.body.appendChild(badge);
   }
 
-  /* ---------- 收集 ---------- */
-  function addUrl(u) {
-    if (!u) return;
-    if (!AUDIO_RE.test(u)) return;
-    if (found.has(u)) return;
-    found.add(u);
-    log('發現音頻', u);
+  /* ---------------- 收集音頻 ---------------- */
+
+  function addUrl(u, from) {
+    const url = String(u || '').trim();
+    if (!AUDIO_RE.test(url)) return;
+    if (found.has(url)) return;
+    found.set(url, from || 'media');
+    log('發現音頻（' + (from || 'media') + '）', url);
     renderBadge();
     schedule();
   }
 
-  function scanMedia(root) {
+  function scanRoot(root, from) {
     if (!root || !root.querySelectorAll) return;
     root.querySelectorAll('audio').forEach((el) => {
-      if (el.currentSrc) addUrl(el.currentSrc);
-      if (el.src) addUrl(el.src);
-      el.querySelectorAll('source[src]').forEach((s) => addUrl(s.src));
+      if (el.currentSrc) addUrl(el.currentSrc, from);
+      if (el.src) addUrl(el.src, from);
+      el.querySelectorAll('source[src]').forEach((s) => addUrl(s.src, from));
     });
-    root.querySelectorAll('[data-src],[data-url],[data-audio],[data-mp3]').forEach((el) => {
-      ['data-src', 'data-url', 'data-audio', 'data-mp3'].forEach((k) => {
+    root.querySelectorAll('[data-src],[data-url],[data-audio],[data-mp3],[data-media-url]').forEach((el) => {
+      ['data-src', 'data-url', 'data-audio', 'data-mp3', 'data-media-url'].forEach((k) => {
         const v = el.getAttribute(k);
-        if (v && AUDIO_RE.test(v)) addUrl(v);
+        if (v && AUDIO_RE.test(v)) addUrl(v, from);
       });
     });
   }
@@ -99,17 +144,18 @@
   function scanIframes() {
     document.querySelectorAll('iframe').forEach((f) => {
       try {
-        const doc = f.contentDocument; // 跨域會 throw
-        if (doc) scanMedia(doc);
+        const doc = f.contentDocument; // 跨域會 throw，直接略過
+        if (doc) scanRoot(doc, 'iframe');
       } catch {}
     });
   }
 
-  /* ---------- 攔網絡請求 ---------- */
+  /* ---------------- 攔截網路請求 ---------------- */
+
   const origOpen = XMLHttpRequest.prototype.open;
   XMLHttpRequest.prototype.open = function (method, url) {
     try {
-      if (url && /\.(mp3|m4a|wav|ogg|flac|aac|opus)(\?|$)/i.test(String(url))) addUrl(String(url));
+      if (url && /\.(mp3|m4a|wav|ogg|flac|aac|opus)(\?|$)/i.test(String(url))) addUrl(String(url), 'xhr');
     } catch {}
     return origOpen.apply(this, arguments);
   };
@@ -119,30 +165,38 @@
     window.fetch = function (input) {
       try {
         const u = typeof input === 'string' ? input : input && input.url;
-        if (u && /\.(mp3|m4a|wav|ogg|flac|aac|opus)(\?|$)/i.test(u)) addUrl(u);
+        if (u && /\.(mp3|m4a|wav|ogg|flac|aac|opus)(\?|$)/i.test(u)) addUrl(u, 'fetch');
       } catch {}
       return origFetch.apply(this, arguments);
     };
   }
 
-  /* ---------- 找題目容器 ---------- */
-  function visible(el) {
+  /* ---------------- 找題目容器 ---------------- */
+
+  function isVisible(el) {
     const r = el.getBoundingClientRect();
     return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden';
   }
 
   function findTitleElement() {
-    for (const sel of CONFIG.titleSelectors) {
-      const nodes = [...document.querySelectorAll(sel)].filter(visible);
-      if (nodes.length) return nodes.sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top)[0];
+    const selectors = platform.selectors.concat(CONFIG.extraSelectors);
+    for (const sel of selectors) {
+      const nodes = [...document.querySelectorAll(sel)].filter(isVisible);
+      if (nodes.length) {
+        return nodes.sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top)[0];
+      }
     }
-    const cand = [...document.querySelectorAll('div, p, section')].filter(
-      (el) => visible(el) && /_{3,}|（\s*）|\(\s*\)/.test(el.textContent || '') && (el.textContent || '').length < 900
-    );
-    return cand[0] || null;
+    // 文字特徵兜底：找含底線／括號且長度合理的區塊
+    const cand = [...document.querySelectorAll('div, p, section')].filter((el) => {
+      if (!isVisible(el)) return false;
+      const t = el.textContent || '';
+      return /_{3,}|（\s*）|\(\s*\)/.test(t) && t.length < 900;
+    });
+    return cand.sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top)[0] || null;
   }
 
-  /* ---------- 注入 ---------- */
+  /* ---------------- 注入 ---------------- */
+
   function inject(url) {
     const title = findTitleElement();
     if (!title) {
@@ -151,38 +205,50 @@
       return false;
     }
     document.querySelectorAll('[' + MARK + ']').forEach((n) => n.remove());
+
     const span = document.createElement('span');
     span.setAttribute(MARK, '1');
     span.textContent = ' ' + CONFIG.label + ' ' + url + ' ';
     if (CONFIG.hidden) span.style.cssText = 'font-size:0;line-height:0;color:transparent;opacity:0;';
     title.appendChild(span);
+
     injectedUrl = url;
+    injectedOn = title;
     log('已注入', url);
     renderBadge();
     return true;
   }
 
-  function manualInject() {
-    scanMedia(document);
+  function tryInject() {
+    // 換題（題目容器被換掉）→ 重新注入
+    if (injectedUrl && injectedOn && (!injectedOn.isConnected || !document.querySelector('[' + MARK + ']'))) {
+      injectedUrl = '';
+      injectedOn = null;
+    }
+    if (injectedUrl && document.querySelector('[' + MARK + ']')) return true;
+
+    scanRoot(document, 'dom');
     scanIframes();
-    const url = [...found][0] || window.__ocsAudioSrc;
+    renderBadge();
+    if (!found.size) return false;
+    return inject([...found.keys()][0]);
+  }
+
+  function manualInject() {
+    scanRoot(document, 'manual');
+    scanIframes();
+    const url = [...found.keys()][0] || window.__ocsAudioSrc;
     if (!url) {
-      alert('找不到音頻網址。\n請先按一下播放，或在 Console 執行：document.querySelectorAll("audio").length');
+      alert(
+        '找不到音頻網址。\n\n可以試：\n1. 先按一下播放\n2. F12 → Network → 篩選 media，看有沒有 .mp3 請求\n3. 若在跨域 iframe，腳本讀不到（瀏覽器限制）'
+      );
       return;
     }
     inject(url);
   }
 
-  function tryInject() {
-    if (injectedUrl && document.querySelector('[' + MARK + ']')) return true;
-    scanMedia(document);
-    scanIframes();
-    renderBadge();
-    if (!found.size) return false;
-    return inject([...found][0]);
-  }
+  /* ---------------- 排程與監聽 ---------------- */
 
-  /* ---------- 排程 ---------- */
   let timer = null;
   function schedule() {
     clearTimeout(timer);
@@ -193,26 +259,26 @@
 
   new MutationObserver(() => schedule()).observe(document.documentElement, { childList: true, subtree: true });
 
-  // 攔 Audio / play（有些播放器不把 src 寫進 DOM）
+  // 攔 Audio 建構與 play（播放器可能不把 src 寫進 DOM）
   const OA = window.Audio;
   window.Audio = function (src) {
     const a = new OA(src);
     if (src) {
       window.__ocsAudioSrc = src;
-      addUrl(String(src));
+      addUrl(String(src), 'Audio');
     }
     return a;
   };
   window.Audio.prototype = OA.prototype;
 
-  const op = HTMLMediaElement.prototype.play;
+  const origPlay = HTMLMediaElement.prototype.play;
   HTMLMediaElement.prototype.play = function () {
     if (this.tagName === 'AUDIO') {
-      if (this.currentSrc) addUrl(this.currentSrc);
-      if (this.src) addUrl(this.src);
+      if (this.currentSrc) addUrl(this.currentSrc, 'play');
+      if (this.src) addUrl(this.src, 'play');
       schedule();
     }
-    return op.apply(this, arguments);
+    return origPlay.apply(this, arguments);
   };
 
   document.addEventListener(
@@ -227,16 +293,17 @@
   );
 
   window.addEventListener('load', () => {
-    scanMedia(document);
+    scanRoot(document, 'dom');
     scanIframes();
     renderBadge();
     schedule();
-    log('v' + VERSION + ' 已啟動；Alt+A 可手動注入');
+    log('v' + VERSION + ' 已啟動 · 平台：' + platform.name);
   });
 
+  // SPA 換頁／換題時保持運作
   setInterval(() => {
     if (!document.querySelector('[' + MARK + ']')) {
-      scanMedia(document);
+      scanRoot(document, 'tick');
       scanIframes();
       tryInject();
     }
