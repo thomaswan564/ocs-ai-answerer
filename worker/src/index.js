@@ -272,6 +272,188 @@ async function resolveImagesFromText(q) {
 	return results.filter(Boolean);
 }
 
+/** 音頻上限 8MB */
+const AUDIO_MAX_BYTES = 8 * 1024 * 1024;
+
+/** 從文字中找出音頻網址 */
+function extractAudioUrls(text) {
+	const s = String(text || '');
+	const re = /https?:\/\/[^\s"'<>()]+?\.(?:mp3|wav|m4a|ogg|aac|flac|opus|webm)(?:\?[^\s"'<>()]*)?/gi;
+	const found = s.match(re) || [];
+	const out = [];
+	for (const u of found) {
+		const clean = u.replace(/[.,;:]+$/, '');
+		if (!out.includes(clean)) out.push(clean);
+		if (out.length >= 1) break;
+	}
+	return out;
+}
+
+/** 抓音頻並轉成 base64 */
+async function fetchAudioBase64(raw) {
+	if (!isSafeImageUrl(raw)) return null;
+	const controller = new AbortController();
+	const timer = setTimeout(() => controller.abort(), 12000);
+	try {
+		const res = await fetch(raw, {
+			signal: controller.signal,
+			headers: {
+				'User-Agent':
+					'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+				Accept: 'audio/*,*/*;q=0.8',
+				Referer: (() => {
+					try {
+						return new URL(raw).origin + '/';
+					} catch {
+						return '';
+					}
+				})()
+			}
+		});
+		if (!res.ok) {
+			console.log('[audio] fetch failed', res.status, raw.slice(0, 120));
+			return null;
+		}
+		const buf = await res.arrayBuffer();
+		if (buf.byteLength > AUDIO_MAX_BYTES) return null;
+		const bytes = new Uint8Array(buf);
+		let binary = '';
+		const chunk = 0x8000;
+		for (let i = 0; i < bytes.length; i += chunk) {
+			binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+		}
+		const mime = (res.headers.get('content-type') || 'audio/mpeg').split(';')[0].trim().toLowerCase();
+		return { b64: btoa(binary), mime };
+	} catch {
+		return null;
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
+/** base64 → Uint8Array */
+function base64ToBytes(b64) {
+	const bin = atob(b64);
+	const bytes = new Uint8Array(bin.length);
+	for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+	return bytes;
+}
+
+/** mime → 副檔名（OpenAI Whisper 依副檔名判斷格式，錯副檔名會回 400） */
+function audioExt(mime) {
+	const m = String(mime || '').toLowerCase();
+	if (m.includes('wav')) return { ext: 'wav', type: 'audio/wav' };
+	if (m.includes('mpeg') || m.includes('mp3')) return { ext: 'mp3', type: 'audio/mpeg' };
+	if (m.includes('ogg')) return { ext: 'ogg', type: 'audio/ogg' };
+	if (m.includes('mp4') || m.includes('m4a')) return { ext: 'm4a', type: 'audio/mp4' };
+	if (m.includes('webm')) return { ext: 'webm', type: 'audio/webm' };
+	if (m.includes('flac')) return { ext: 'flac', type: 'audio/flac' };
+	if (m.includes('aac')) return { ext: 'aac', type: 'audio/aac' };
+	return { ext: 'mp3', type: 'audio/mpeg' };
+}
+
+/** 用外部 OpenAI 相容的 /audio/transcriptions 轉錄 */
+async function transcribeExternal(settings, base64, mime) {
+	const base = String(settings.asrBaseURL || 'https://api.openai.com/v1').replace(/\/+$/, '');
+	const bytes = base64ToBytes(base64);
+	const fmt = audioExt(mime);
+	const form = new FormData();
+	form.append('model', settings.asrModel || 'whisper-1');
+	form.append('file', new Blob([bytes], { type: fmt.type }), 'audio.' + fmt.ext);
+	if (settings.asrLanguage) form.append('language', settings.asrLanguage);
+
+	const res = await fetch(base + '/audio/transcriptions', {
+		method: 'POST',
+		headers: { Authorization: 'Bearer ' + settings.asrApiKey },
+		body: form
+	});
+	const raw = await res.text();
+	if (!res.ok) throw new Error('ASR ' + res.status + '：' + raw.slice(0, 160));
+	let data = null;
+	try {
+		data = JSON.parse(raw);
+	} catch {}
+	if (data && typeof data.text === 'string') return data.text.trim();
+	return String(raw || '').trim();
+}
+
+/** 轉錄：有外部 ASR key 就用外部，否則用 Workers AI Whisper */
+async function transcribeAudio(settings, base64, mime) {
+	if (settings.asrApiKey) return transcribeExternal(settings, base64, mime);
+	if (!currentAI) return '';
+	const model = settings.transcribeModel || '@cf/openai/whisper-large-v3-turbo';
+	const res = await currentAI.run(model, { audio: base64 });
+	const text = typeof res === 'string' ? res : res?.text || res?.response || '';
+	return String(text || '').trim();
+}
+
+/** 把請求裡的 audio / audios 參數正規化成 base64（支援 data URL 與 http 網址） */
+async function resolveAudioParam(input) {
+	let list = input;
+	if (typeof list === 'string') {
+		const s = list.trim();
+		if (!s) return '';
+		try {
+			list = JSON.parse(s);
+		} catch {
+			list = [s];
+		}
+	}
+	if (!Array.isArray(list)) return '';
+	const first = list[0];
+	let url = '';
+	if (typeof first === 'string') url = first.trim();
+	else if (first && typeof first === 'object') {
+		if (typeof first.data === 'string') {
+			const mime = first.mime || first.mimeType || 'audio/mpeg';
+			url = first.data.startsWith('data:') ? first.data : 'data:' + mime + ';base64,' + first.data;
+		} else if (typeof first.url === 'string') url = first.url.trim();
+		else if (typeof first.base64 === 'string') url = 'data:audio/mpeg;base64,' + first.base64;
+	}
+	if (!url) return '';
+
+	const m = url.match(/^data:(audio\/[^;]+);base64,(.+)$/i);
+	if (m) return { b64: m[2], mime: m[1] };
+	return (await fetchAudioBase64(url)) || null;
+}
+
+/** 沒有 audio 參數時，從題目文字裡的音頻網址補救並轉錄 */
+async function resolveTranscriptFromText(settings, q) {
+	if (settings.audioEnabled === false) return '';
+	if (q.transcript) return q.transcript;
+
+	const urls = extractAudioUrls([q.title, q.options].filter(Boolean).join('\n'));
+	if (!urls.length) {
+		q.audioNote = 'no-audio-url';
+		return '';
+	}
+	if (!currentAI && !settings.asrApiKey) {
+		q.audioNote = 'no-ai-binding';
+		return '';
+	}
+
+	const audio = await fetchAudioBase64(urls[0]);
+	if (!audio) {
+		q.audioNote = 'fetch-failed';
+		return '';
+	}
+
+	try {
+		const text = await transcribeAudio(settings, audio.b64, audio.mime);
+		if (text) {
+			q.audioNote = 'ok';
+			console.log('[audio] transcript chars', text.length);
+			return text;
+		}
+		q.audioNote = 'empty-transcript';
+		return '';
+	} catch (e) {
+		q.audioNote = 'transcribe-error: ' + (e && e.message);
+		console.log('[audio] transcribe failed', e && e.message);
+		return '';
+	}
+}
+
 function parseParams(request, url, rawBody) {
 	const contentType = (request.headers.get('content-type') || '').toLowerCase();
 	const out = {};
@@ -323,6 +505,13 @@ function defaultSettings(env) {
 		voting: false,
 		votingModels: ['@cf/qwen/qwen3.8-27b', '@cf/meta/llama-3.3-70b-instruct-fp8-fast', '@cf/mistralai/mistral-small-3.1-24b-instruct'],
 		cache: true,
+		// 聽力題：抓音頻 → Whisper 轉錄 → 當文字作答
+		audioEnabled: true,
+		transcribeModel: env.CF_TRANSCRIBE_MODEL || '@cf/openai/whisper-large-v3-turbo',
+		// 外部語音轉錄（OpenAI 相容 /audio/transcriptions）；設定後優先使用
+		asrBaseURL: env.ASR_BASE_URL || '',
+		asrApiKey: env.ASR_API_KEY || '',
+		asrModel: env.ASR_MODEL || 'whisper-1',
 		// 圖片題：把 OCS 傳來的圖片交給視覺模型
 		visionEnabled: true,
 		visionModel: env.CF_VISION_MODEL || '@cf/meta/llama-4-scout-17b-16e-instruct',
@@ -403,7 +592,33 @@ function settingsSignature(s) {
 
 /* ----------------------------- 提示詞 ----------------------------- */
 
-function buildMessages(settings, { title, type, options, force, images }) {
+/** 數一數題目裡有幾個空（___ / （ ） / ( ) / [ ] / 【 】） */
+function countBlanks(text) {
+	const s = String(text || '');
+	let n = 0;
+	n += (s.match(/_{2,}|＿{2,}/g) || []).length;
+	n += (s.match(/[（(]\s*[）)]/g) || []).length;
+	n += (s.match(/[【\[]\s*[】\]]/g) || []).length;
+	return n;
+}
+
+/** 填空答案清理：去引號、去尾標點、用 # 連接多個空 */
+function cleanCompletionText(text) {
+	return String(text || '')
+		.split(/\s*#\s*/)
+		.map((part) =>
+			part
+				.trim()
+				.replace(/^[\s"'“”「」『』]+/, '')
+				.replace(/[\s"'“”「」『』]+$/, '')
+				.replace(/[。．.；;，,]+$/, '')
+				.trim()
+		)
+		.filter(Boolean)
+		.join('#');
+}
+
+function buildMessages(settings, { title, type, options, force, images, transcript }) {
 	const { lines } = parseOptions(options);
 	const typeText = TYPE_TEXT[type] || '未知题型，按题目内容判断';
 	const optionsBlock = lines.length ? `\n${lines.join('\n')}` : '（无，填空题）';
@@ -420,6 +635,18 @@ function buildMessages(settings, { title, type, options, force, images }) {
 		.split('{{options}}')
 		.join(lines.join('\n'));
 
+	// 填空題：按空數要求逐個給答案，並避免連字號／引號等格式問題
+	if (type === 'completion') {
+		const blanks = countBlanks(title);
+		user += [
+			'',
+			blanks > 1
+				? '【多空填空】本題有 ' + blanks + ' 個空，請按題目順序給出剛好 ' + blanks + ' 個答案，用 # 分隔（例：答案1#答案2）。'
+				: '【填空】只寫答案本身。',
+			'每個空只寫答案本身：不要加連字號、引號、句號或多餘空格；英文片語用空格分隔（first aid，不要寫成 first-aid）。'
+		].join('\n');
+	}
+
 	// 強制作答：用於模型第一次交白卷時的補救
 	if (force) {
 		user += [
@@ -428,6 +655,10 @@ function buildMessages(settings, { title, type, options, force, images }) {
 			lines.length ? 'letters 必须包含至少一个选项字母（如 ["A"]），绝对不能为空数组。' : 'text 必须给出一个最可能的答案文本，不能为空。',
 			'若不确定，选你认为最可能的那个，并在 reason 里写明「不确定」。'
 		].join('\n');
+	}
+
+	if (transcript) {
+		user += ['', '【聽力題】以下是音頻的自動轉錄內容，請根據它作答（可能有少量錯字）：', transcript].join('\n');
 	}
 
 	const imgs = Array.isArray(images) ? images.filter(Boolean) : [];
@@ -494,7 +725,10 @@ async function runWorkersAI(settings, q, model) {
 			  res?.result?.response ??
 			  res?.result?.choices?.[0]?.message?.content;
 	const parsed = extractJson(typeof content === 'string' ? content : JSON.stringify(content));
-	if (!parsed) throw new Error(`无法解析模型输出：${String(content).slice(0, 200)}`);
+	if (!parsed) {
+		const head = String(content).replace(/\s+/g, ' ').slice(0, 100);
+		throw new Error('模型沒有回傳 JSON（多半是思考過程太長被截斷）：' + head);
+	}
 	return parsed;
 }
 
@@ -574,9 +808,10 @@ async function runExternalAI(settings, q, opts = {}) {
 	const message = choice?.message;
 	const content = message?.content || message?.reasoning_content || '';
 	const parsed = extractJson(content);
-	// 推理过程把 token 用光（finish_reason=length）→ 加大预算重试一次
-	if (!parsed && !opts.retried && choice?.finish_reason === 'length') {
-		return runExternalAI(settings, q, { maxTokens: Math.min(4096, maxTokens * 4), retried: true });
+	// 解析失敗（思考過程太長／被截斷）→ 加大預算重試一次
+	if (!parsed && !opts.retried) {
+		const bigger = Math.min(4096, Math.max(maxTokens * 3, 1536));
+		return runExternalAI(settings, q, { maxTokens: bigger, retried: true });
 	}
 	if (!parsed) throw new Error(`无法解析模型输出：${String(content).slice(0, 200)}`);
 	return parsed;
@@ -620,7 +855,12 @@ async function askAI(settings, q) {
 
 	const useExternal = settings.provider === 'external' && settings.apiKey;
 	if (useExternal) {
-		const opts = Array.isArray(q.images) && q.images.length && settings.extVisionModel ? { model: settings.extVisionModel } : {};
+		const opts = {};
+		if (Array.isArray(q.images) && q.images.length && settings.extVisionModel) opts.model = settings.extVisionModel;
+		// 填空題／圖片題輸出較長，思考型模型容易把 token 用光 → 至少給 1024
+		if (q.type === 'completion' || (Array.isArray(q.images) && q.images.length)) {
+			opts.maxTokens = Math.max(Number(settings.maxTokens || 512), 1024);
+		}
 		return runExternalAI(settings, q, opts);
 	}
 
@@ -686,7 +926,8 @@ function normalizeAnswer(parsed, { type, options }, answerFormat) {
 	letters = [...new Set(letters)].sort();
 	if (type !== 'multiple' && letters.length > 1) letters = letters.slice(0, 1);
 
-	const text = String(parsed.text || '').trim();
+	const rawText = String(parsed.text || '').trim();
+	const text = cleanCompletionText(rawText);
 	if (type === 'completion') {
 		if (text) return text;
 		return letters.map((l) => map[l]).filter(Boolean).join('#');
@@ -1032,8 +1273,9 @@ async function answerOne(settings, q, { useCache, cache, ctx }) {
 	const cacheKey = new Request(`https://cache.internal/answer/v8/${hash([normText(title), type, sig].join('|'))}`, { method: 'GET' });
 
 	const hasImages = Array.isArray(q.images) && q.images.length > 0;
+	const hasTranscript = Boolean(q.transcript);
 
-	if (useCache && settings.cache && cache && !hasImages) {
+	if (useCache && settings.cache && cache && !hasImages && !hasTranscript) {
 		const hit = await cache.match(cacheKey);
 		if (hit) {
 			const raw = await hit.text();
@@ -1061,9 +1303,17 @@ async function answerOne(settings, q, { useCache, cache, ctx }) {
 	}
 
 	const started = Date.now();
-	const parsed = await askAI(settings, q);
-	let answer = normalizeAnswer(parsed, q, format);
-	let note = '';
+	let parsed = null;
+	let aiError = '';
+	try {
+		parsed = await askAI(settings, q);
+	} catch (e) {
+		aiError = (e && e.message) || String(e);
+		console.log('[answer] askAI failed:', aiError.slice(0, 160));
+	}
+
+	let answer = parsed ? normalizeAnswer(parsed, q, format) : '';
+	let note = aiError ? '（模型輸出異常，已改用後備答案）' : '';
 
 	// 模型交白卷（letters/text 都空）→ 強制再問一次
 	if (!answer) {
@@ -1086,9 +1336,11 @@ async function answerOne(settings, q, { useCache, cache, ctx }) {
 		}
 	}
 
-	if (!answer) return { code: 0, msg: parsed?.reason ? `AI 无法确定答案：${parsed.reason}` : 'AI 返回空答案' };
+	if (!answer) {
+		return { code: 0, msg: aiError ? 'AI 無法作答：' + aiError.slice(0, 120) : 'AI 返回空答案' };
+	}
 
-	if (useCache && settings.cache && cache && ctx?.waitUntil && !hasImages) {
+	if (useCache && settings.cache && cache && ctx?.waitUntil && !hasImages && !hasTranscript) {
 		const texts = answerTexts(answer, q, format);
 		const record = { texts, options: optionTextList(options), answer, ts: Date.now(), forced: Boolean(note) };
 		ctx.waitUntil(cache.put(cacheKey, new Response(JSON.stringify(record), { headers: { 'Cache-Control': 'max-age=604800' } })));
@@ -1153,8 +1405,8 @@ async function handle(request, env, ctx) {
 		if (!isAuthed(request, url, env)) return json({ code: 0, msg: 'token 无效' }, 401, cors);
 		const settings = await loadSettings(env);
 		const shape = (s) => {
-			const { apiKey, cfAnalyticsToken, ...rest } = s;
-			return { ...rest, hasApiKey: Boolean(apiKey), hasAnalyticsToken: Boolean(cfAnalyticsToken) };
+			const { apiKey, cfAnalyticsToken, asrApiKey, ...rest } = s;
+			return { ...rest, hasApiKey: Boolean(apiKey), hasAnalyticsToken: Boolean(cfAnalyticsToken), hasAsrKey: Boolean(asrApiKey) };
 		};
 		if (request.method === 'GET') return json({ code: 1, settings: shape(settings) }, 200, cors);
 		if (request.method === 'POST') {
@@ -1184,10 +1436,35 @@ async function handle(request, env, ctx) {
 			} catch {}
 		}
 
+		if (!q.transcript && settings.audioEnabled !== false) {
+			try {
+				const direct = await resolveAudioParam(body.audio ?? body.audios);
+				if (direct) {
+					q.transcript = await transcribeAudio(settings, direct.b64, direct.mime);
+					q.audioNote = q.transcript ? 'ok(param)' : 'empty-transcript';
+				} else {
+					q.transcript = await resolveTranscriptFromText(settings, q);
+				}
+			} catch (e) {
+				q.audioNote = 'audio-error: ' + (e && e.message);
+			}
+		}
+
 		const started = Date.now();
 		try {
 			const res = await answerOne(settings, q, { useCache: false, cache, ctx });
-			return json({ ...res, ms: Date.now() - started, model: settings.provider === 'external' ? settings.extModel : settings.cfModel }, 200, cors);
+			return json(
+				{
+					...res,
+					ms: Date.now() - started,
+					model: settings.provider === 'external' ? settings.extModel : settings.cfModel,
+					...(q.transcript ? { transcript: q.transcript.slice(0, 300) } : {}),
+					...(q.audioNote ? { audioNote: q.audioNote } : {}),
+					...(Array.isArray(q.images) && q.images.length ? { images: q.images.length } : {})
+				},
+				200,
+				cors
+			);
 		} catch (e) {
 			return json({ code: 0, msg: '测试失败：' + e.message }, 200, cors);
 		}
@@ -1482,13 +1759,28 @@ async function handle(request, env, ctx) {
 		images: normalizeImages(params.images ?? params.image ?? params.pics)
 	};
 
+	const settings = await loadSettings(env);
+
 	if (!q.images.length) {
 		try {
 			q.images = await resolveImagesFromText(q);
 		} catch {}
 	}
 
-	const settings = await loadSettings(env);
+	if (!q.transcript && settings.audioEnabled !== false) {
+		try {
+			const direct = await resolveAudioParam(params.audio ?? params.audios);
+			if (direct) {
+				q.transcript = await transcribeAudio(settings, direct.b64, direct.mime);
+				q.audioNote = q.transcript ? 'ok(param)' : 'empty-transcript';
+			} else {
+				q.transcript = await resolveTranscriptFromText(settings, q);
+			}
+		} catch (e) {
+			q.audioNote = 'audio-error: ' + (e && e.message);
+		}
+	}
+
 	const modelLabel = settings.provider === 'external' && settings.apiKey
 		? settings.extModel
 		: settings.voting

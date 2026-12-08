@@ -130,13 +130,22 @@
 		</div>
 
 		<div class="card">
-			<h2>图片题 <small>视觉模型</small></h2>
+			<h2>图片题 · 听力题</h2>
 			<label class="switch"><input type="checkbox" id="visionEnabled" /> 启用（OCS 传来图片时交给视觉模型）</label>
 			<label>Cloudflare 视觉模型</label>
 			<select id="visionModel"></select>
 			<label>外部 API 视觉模型（留空＝沿用当前模型）</label>
 			<input type="text" id="extVisionModel" placeholder="例：gpt-4o-mini / glm-4v-plus" />
-			<div class="hint">图片题不写入缓存；一次最多 3 张、每张约 2MB。题库配置需带上 <code>images</code> 字段。</div>
+			<label class="switch"><input type="checkbox" id="audioEnabled" /> 听力题：抓音频 → Whisper 转录 → 当文字作答</label>
+			<label>转录模型（Workers AI）</label>
+			<input type="text" id="transcribeModel" placeholder="@cf/openai/whisper-large-v3-turbo" />
+			<label>外部转录 API 地址（OpenAI 兼容，留空则用 Workers AI）</label>
+			<input type="text" id="asrBaseURL" placeholder="https://api.openai.com/v1" />
+			<label>外部转录 API Key</label>
+			<input type="password" id="asrApiKey" placeholder="留空表示不修改已保存的 Key" />
+			<label>外部转录模型</label>
+			<input type="text" id="asrModel" placeholder="whisper-1 / gpt-4o-mini-transcribe" />
+			<div class="hint">图片题／听力题都不写入缓存；图片最多 3 张、每张约 2MB，音频最多 8MB。题库配置需带上 <code>images</code> 字段。</div>
 			<div class="btns"><button class="ghost mini" id="copyWrapperVision">复制带图片的题库配置</button><span class="hint" id="visionState"></span></div>
 		</div>
 
@@ -340,6 +349,12 @@
 		$('visionModel').value = s.visionModel || visionModels[0];
 		$('visionEnabled').checked = s.visionEnabled !== false;
 		$('extVisionModel').value = s.extVisionModel || '';
+		$('audioEnabled').checked = s.audioEnabled !== false;
+		$('transcribeModel').value = s.transcribeModel || '@cf/openai/whisper-large-v3-turbo';
+		$('asrBaseURL').value = s.asrBaseURL || '';
+		$('asrModel').value = s.asrModel || 'whisper-1';
+		$('asrApiKey').value = '';
+		$('asrApiKey').placeholder = s.hasAsrKey ? '已保存 Key（留空则不修改）' : 'sk-...';
 		$('consensus').checked = !!s.consensus;
 		$('consensusThreshold').value = s.consensusThreshold;
 		$('cache').checked = s.cache !== false;
@@ -382,6 +397,10 @@
 			visionEnabled: $('visionEnabled').checked,
 			visionModel: $('visionModel').value,
 			extVisionModel: $('extVisionModel').value.trim(),
+			audioEnabled: $('audioEnabled').checked,
+			transcribeModel: $('transcribeModel').value.trim(),
+			asrBaseURL: $('asrBaseURL').value.trim(),
+			asrModel: $('asrModel').value.trim(),
 			consensus: $('consensus').checked,
 			consensusThreshold: Number($('consensusThreshold').value) || 0.75,
 			cache: $('cache').checked,
@@ -394,6 +413,8 @@
 		};
 		const key = $('apiKey').value.trim();
 		if (key) patch.apiKey = key;
+		const asrKey = $('asrApiKey').value.trim();
+		if (asrKey) patch.asrApiKey = asrKey;
 		const cfToken = $('cfAnalyticsToken').value.trim();
 		if (cfToken) patch.cfAnalyticsToken = cfToken;
 		return patch;

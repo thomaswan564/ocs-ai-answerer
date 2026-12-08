@@ -518,5 +518,110 @@ console.log('18) 圖片網址補救（OCS 未開圖片優化時）');
 	globalThis.fetch = realFetch;
 }
 
+console.log('20) 聽力題（音頻轉錄）');
+{
+	const realFetch = globalThis.fetch;
+	const fetched = [];
+	globalThis.fetch = async (input) => {
+		const url = typeof input === 'string' ? input : input.url;
+		fetched.push(url);
+		return new Response(new Uint8Array([1, 2, 3, 4]), { status: 200, headers: { 'content-type': 'audio/mpeg' } });
+	};
+
+	let promptSeen = '';
+	let whisperCalled = false;
+	const env = makeEnv({
+		OCS_SETTINGS: memKV(),
+		AI: {
+			async run(model, opts) {
+				if (String(model).includes('whisper')) {
+					whisperCalled = true;
+					check('轉錄時有傳 audio', typeof opts.audio === 'string' && opts.audio.length > 0, typeof opts.audio);
+					return { text: 'The first step is to give first aid.' };
+				}
+				promptSeen = opts.messages[1].content;
+				return { choices: [{ message: { content: '{"letters":[],"text":"first aid","reason":"聽力"}' } }] };
+			}
+		}
+	});
+
+	const r = await (await post('/search', {
+		title: '聽力填空：The first step is to ___ .（音頻 https://example.com/audio/unit1.mp3）',
+		type: 'completion',
+		options: ''
+	}, env)).json();
+
+	check('有去抓音頻', fetched.some((u) => u.includes('unit1.mp3')), fetched.join(','));
+	check('有呼叫 Whisper', whisperCalled, '');
+	check('提示詞注入轉錄內容', /聽力題/.test(promptSeen) && /first aid/.test(promptSeen), String(promptSeen).slice(-160));
+	check('聽力題回答案', r.code === 1 && r.answer === 'first aid', JSON.stringify(r).slice(0, 160));
+
+	// 關掉聽力題 → 不轉錄
+	whisperCalled = false;
+	fetched.length = 0;
+	const env2 = makeEnv({
+		OCS_SETTINGS: memKV(),
+		AI: {
+			async run(model) {
+				if (String(model).includes('whisper')) {
+					whisperCalled = true;
+					return { text: 'x' };
+				}
+				return { choices: [{ message: { content: '{"letters":[],"text":"答案","reason":"x"}' } }] };
+			}
+		}
+	});
+	await (await post('/api/settings', { audioEnabled: false }, env2)).json();
+	await (await post('/search', { title: '聽力填空：___ https://example.com/a.mp3', type: 'completion', options: '' }, env2)).json();
+	check('關閉聽力題後不轉錄', !whisperCalled, '');
+
+	globalThis.fetch = realFetch;
+}
+
+console.log('21) 外部語音轉錄（OpenAI 相容 /audio/transcriptions）');
+{
+	const realFetch = globalThis.fetch;
+	let asrCall = null;
+	globalThis.fetch = async (input, init) => {
+		const url = typeof input === 'string' ? input : input.url;
+		if (url.includes('/audio/transcriptions')) {
+			asrCall = { url, headers: init && init.headers, body: init && init.body };
+			return new Response(JSON.stringify({ text: 'First aid is the first step.' }), { status: 200, headers: { 'content-type': 'application/json' } });
+		}
+		return new Response(new Uint8Array([1, 2, 3]), { status: 200, headers: { 'content-type': 'audio/mpeg' } });
+	};
+
+	let promptSeen = '';
+	let cfWhisperCalled = false;
+	const env = makeEnv({
+		OCS_SETTINGS: memKV(),
+		AI: {
+			async run(model, opts) {
+				if (String(model).includes('whisper')) { cfWhisperCalled = true; return { text: 'cf' }; }
+				promptSeen = opts.messages[1].content;
+				return { choices: [{ message: { content: '{"letters":[],"text":"first aid","reason":"聽力"}' } }] };
+			}
+		}
+	});
+
+	await (await post('/api/settings', { asrBaseURL: 'https://api.openai.com/v1', asrApiKey: 'sk-test', asrModel: 'whisper-1' }, env)).json();
+
+	const r = await (await post('/search', {
+		title: '聽力填空：The first step is ___ （音頻 https://example.com/u1.mp3）',
+		type: 'completion',
+		options: ''
+	}, env)).json();
+
+	check('有呼叫外部 ASR', Boolean(asrCall), '');
+	check('ASR 用 Bearer 授權', asrCall && String(asrCall.headers && asrCall.headers.Authorization).startsWith('Bearer sk-test'), JSON.stringify(asrCall && asrCall.headers));
+	check('ASR 用 multipart 上傳', asrCall && asrCall.body instanceof FormData, String(asrCall && asrCall.body && asrCall.body.constructor && asrCall.body.constructor.name));
+	check('有設定 model 欄位', asrCall && asrCall.body instanceof FormData && asrCall.body.get('model') === 'whisper-1', String(asrCall && asrCall.body && asrCall.body.get && asrCall.body.get('model')));
+	check('轉錄文字進提示詞', /First aid is the first step/.test(promptSeen), String(promptSeen).slice(-120));
+	check('不重複用 Workers AI Whisper', !cfWhisperCalled, '');
+	check('答案正確', r.code === 1 && r.answer === 'first aid', JSON.stringify(r).slice(0, 140));
+
+	globalThis.fetch = realFetch;
+}
+
 console.log(`\n結果：${pass} 通過 / ${fail} 失敗`);
 process.exit(fail ? 1 : 0);
