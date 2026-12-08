@@ -669,11 +669,10 @@ function buildMessages(settings, { title, type, options, force, images, transcri
 
 	const imgs = Array.isArray(images) ? images.filter(Boolean) : [];
 	if (imgs.length) {
-		user += [
-			'',
-			'【圖片題】本題附有 ' + imgs.length + ' 張圖片，請先仔細看圖再作答；',
-			'若圖片內容與文字描述不一致，以圖片為準。'
-		].join('\n');
+		user += ['', '【圖片題】本題附有 ' + imgs.length + ' 張圖片，請先仔細看圖再作答；若圖片內容與文字描述不一致，以圖片為準。'].join('\n');
+		if (type === 'completion') {
+			user += ['', '圖片通常是課文對話（Sally/Leo 之類），請先默讀圖中的英文句子，再逐個空填入合適的英文單詞或短語。'].join('\n');
+		}
 	}
 
 	const system = { role: 'system', content: settings.systemPrompt || DEFAULT_SYSTEM_PROMPT };
@@ -914,7 +913,9 @@ async function askForced(settings, q) {
 	const s = { ...settings, voting: false, consensus: false };
 	const fq = { ...q, force: true };
 	try {
-		if (s.provider === 'external' && s.apiKey) return await runExternalAI(s, fq);
+		if (s.provider === 'external' && s.apiKey) {
+			return await runExternalAI(s, fq, { maxTokens: Math.max(Number(settings.maxTokens || 512), 2048) });
+		}
 		return await runWorkersAI(s, fq);
 	} catch {
 		return null;
@@ -1321,7 +1322,7 @@ async function answerOne(settings, q, { useCache, cache, ctx }) {
 	}
 
 	let answer = parsed ? normalizeAnswer(parsed, q, format) : '';
-	let note = aiError ? '（模型輸出異常，已改用後備答案）' : '';
+	let note = aiError ? '（模型輸出異常：' + aiError.slice(0, 120) + '）' : '';
 
 	// 模型交白卷（letters/text 都空）→ 強制再問一次
 	if (!answer) {
@@ -1339,7 +1340,8 @@ async function answerOne(settings, q, { useCache, cache, ctx }) {
 			answer = format === 'text' ? optionTextList(options)[0] || letters[0] : letters[0];
 			note = '（模型未作答，已取默认选项，请自行核对）';
 		} else if (type === 'completion') {
-			answer = String(parsed?.text || '').trim() || '（未能确定）';
+			const blanks = Math.max(1, countBlanks(title));
+			answer = String(parsed?.text || '').trim() || new Array(blanks).fill('（未能确定）').join('#');
 			note = '（模型未作答，已给占位答案，请自行核对）';
 		}
 	}
@@ -1354,7 +1356,15 @@ async function answerOne(settings, q, { useCache, cache, ctx }) {
 		ctx.waitUntil(cache.put(cacheKey, new Response(JSON.stringify(record), { headers: { 'Cache-Control': 'max-age=604800' } })));
 	}
 	const reason = [parsed?.reason || '', note].filter(Boolean).join(' ');
-	return { code: 1, question: rawTitle, answer, reason, cached: false, ms: Date.now() - started };
+	return {
+		code: 1,
+		question: rawTitle,
+		answer,
+		reason,
+		cached: false,
+		ms: Date.now() - started,
+		_debug: { aiError: aiError.slice(0, 160), parsed: parsed ? JSON.stringify(parsed).slice(0, 200) : null }
+	};
 }
 
 /** 定時任務：按「保留天數」清理答題記錄（每天只寫 1 次，幾乎不佔配額） */
@@ -1815,6 +1825,8 @@ async function handle(request, env, ctx) {
 			if (ctx?.waitUntil) ctx.waitUntil(appendLog(env, entry, settings));
 			else await appendLog(env, entry, settings);
 		}
+
+		if (res && res._debug) delete res._debug;
 
 		if (cache && ctx?.waitUntil) {
 			ctx.waitUntil(
