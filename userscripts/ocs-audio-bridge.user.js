@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OCS 音頻橋接（多平台）
 // @namespace    https://thomaswan.uk/
-// @version      2.7.0
+// @version      3.0.0
 // @description  為 OCS 網課助手而寫：把音頻網址補進題目文字（聽力題），並在「只有圖片、沒有文字」的題目補上佔位文字，避免 OCS 報「題目為空」。
 // @author       Thomas Wan
 // @match        *://*.chaoxing.com/*
@@ -250,12 +250,65 @@
 
   /* ---------------- 智慧樹新版考試介面 ---------------- */
 
-  // 已停用：實測合成 .subject_describe 會被 OCS 當成額外題目（6 題變 21 題）
+  /**
+   * 智慧樹新版考試介面（.questionContent / .ET-content）
+   * 做法：不新增節點，只把「看得見的」題目卡就地標成 .subject_describe，
+   *      並在同一節點內補一段圖片網址文字，避免 OCS 數到隱藏題目或多出題目。
+   */
   function synthZhihuishuTitle() {
-    return false;
+    if (!/(^|\.)zhihuishu\.com$/i.test(location.hostname)) return false;
+    const cards = [...document.querySelectorAll('.questionContent')];
+    if (!cards.length) return false;
+
+    cards.forEach((qc) => {
+      const name = qc.querySelector('.questionName');
+      if (!name) return;
+      const visible = isVisible(qc);
+      const hasText = Boolean(name.querySelector('[data-ocs-synth-text]'));
+
+      if (!visible) {
+        name.classList.remove('subject_describe');
+        return;
+      }
+
+      name.classList.add('subject_describe');
+
+      if (hasText) {
+        const box = name.querySelector('[data-ocs-synth-text]');
+        const imgs = [...qc.querySelectorAll('.centent-pre img[src]')].map((i) => i.src);
+        const opts = [...qc.querySelectorAll('.radio-view > li')].slice(0, 8).map((li) => {
+          const letter = (li.querySelector('.letterSort')?.textContent || '').trim().replace('.', '');
+          const src = li.querySelector('.stem img[src], .preStyle img[src]')?.src || '';
+          const txt = (li.querySelector('.stem')?.textContent || '').trim();
+          return src ? '選項 ' + letter + ' 圖片 ' + src : txt ? '選項 ' + letter + ' ' + txt : '';
+        });
+        const parts = ['【圖片題】請看圖作答'];
+        imgs.slice(0, 3).forEach((u, i) => parts.push('題幹圖片' + (i + 1) + ' ' + u));
+        opts.filter(Boolean).forEach((p) => parts.push(p));
+        box.textContent = parts.join(' ');
+        return;
+      }
+
+      const div = document.createElement('div');
+      div.setAttribute('data-ocs-synth-text', '1');
+      div.style.cssText = 'position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden;font-size:0;';
+      const imgs = [...qc.querySelectorAll('.centent-pre img[src]')].map((i) => i.src);
+      const opts = [...qc.querySelectorAll('.radio-view > li')].slice(0, 8).map((li) => {
+        const letter = (li.querySelector('.letterSort')?.textContent || '').trim().replace('.', '');
+        const src = li.querySelector('.stem img[src], .preStyle img[src]')?.src || '';
+        const txt = (li.querySelector('.stem')?.textContent || '').trim();
+        return src ? '選項 ' + letter + ' 圖片 ' + src : txt ? '選項 ' + letter + ' ' + txt : '';
+      });
+      const parts = ['【圖片題】請看圖作答'];
+      imgs.slice(0, 3).forEach((u, i) => parts.push('題幹圖片' + (i + 1) + ' ' + u));
+      opts.filter(Boolean).forEach((p) => parts.push(p));
+      div.textContent = parts.join(' ');
+      name.appendChild(div);
+    });
+    return true;
   }
 
-  function synthZhihuishuTitleDisabled() {
+  function synthZhihuishuTitleOld() {
     if (!/(^|\.)zhihuishu\.com$/i.test(location.hostname)) return false;
     const qc = document.querySelector('.questionContent');
     if (!qc || qc.querySelector('[data-ocs-synth]')) return Boolean(qc && qc.querySelector('[data-ocs-synth]'));
@@ -489,6 +542,7 @@
   setInterval(() => {
     document.querySelectorAll('[data-ocs-synth]').forEach((n) => n.remove());
     ensureTitleText();
+    synthZhihuishuTitle();
     if (!document.querySelector('[' + MARK + ']')) {
       scanRoot(document, 'tick');
       scanIframes();
