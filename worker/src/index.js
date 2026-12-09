@@ -1439,14 +1439,16 @@ async function handle(request, env, ctx) {
 		if (!isAuthed(request, url, env)) return json({ code: 0, msg: 'token 无效' }, 401, cors);
 		const body = await request.json().catch(() => ({}));
 		const settings = await loadSettings(env);
-		const title = cleanTitle(body.title);
+		let title = cleanTitle(body.title);
+		const testImages = normalizeImages(body.images);
+		if (!title && testImages.length) title = '【圖片題】請看圖作答';
 		if (!title) return json({ code: 0, msg: '题目为空' }, 200, cors);
 		const q = {
 			title,
 			rawTitle: String(body.title || ''),
 			type: String(body.type || 'single'),
 			options: String(body.options || ''),
-			images: normalizeImages(body.images)
+			images: testImages
 		};
 		if (!q.images.length) {
 			try {
@@ -1766,7 +1768,12 @@ async function handle(request, env, ctx) {
 	}
 
 	const rawTitle = String(params.title ?? params.question ?? params.q ?? '');
-	const title = cleanTitle(rawTitle);
+	let title = cleanTitle(rawTitle);
+	const rawImages = normalizeImages(params.images ?? params.image ?? params.pics);
+	if (!title && rawImages.length) {
+		// 只有圖片的題目：OCS 可能會送空 title，這裡照樣作答
+		title = '【圖片題】請看圖作答';
+	}
 	if (!title) return json({ code: 0, msg: '题目为空：没收到 title 参数' }, 200, cors);
 
 	const q = {
@@ -1774,7 +1781,7 @@ async function handle(request, env, ctx) {
 		rawTitle,
 		type: String(params.type || '').trim(),
 		options: typeof params.options === 'string' ? params.options : JSON.stringify(params.options ?? ''),
-		images: normalizeImages(params.images ?? params.image ?? params.pics)
+		images: rawImages
 	};
 
 	const settings = await loadSettings(env);

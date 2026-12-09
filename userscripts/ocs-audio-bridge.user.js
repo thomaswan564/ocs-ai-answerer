@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         OCS 音頻橋接（多平台）
 // @namespace    https://thomaswan.uk/
-// @version      2.0.0
-// @description  為 OCS 網課助手而寫：把多個網課平台的音頻網址補進題目文字，讓 AI 題庫抓取並轉錄（聽力題用）。
+// @version      2.1.0
+// @description  為 OCS 網課助手而寫：把音頻網址補進題目文字（聽力題），並在「只有圖片、沒有文字」的題目補上佔位文字，避免 OCS 報「題目為空」。
 // @author       Thomas Wan
 // @match        *://*.chaoxing.com/*
 // @match        *://*.xuexitong.com/*
@@ -91,6 +91,8 @@
   };
 
   const MARK = 'data-ocs-audio';
+  const MARK_IMG = 'data-ocs-image-title';
+  const IMAGE_TITLE_FALLBACK = '【圖片題】請看圖作答';
   const AUDIO_RE = /^https?:\/\/[^\s"'<>]+?\.(?:mp3|m4a|wav|ogg|flac|aac|opus)(?:\?[^\s"'<>]*)?$/i;
 
   const log = (...a) => CONFIG.debug && console.log('%c[音頻橋接]', 'color:#0071e3', ...a);
@@ -195,6 +197,41 @@
     return cand.sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top)[0] || null;
   }
 
+  /* ---------------- 只有圖片、沒有文字 ---------------- */
+
+  function questionImages(title) {
+    const scope =
+      title.closest('.TiMu, .questionLi, .mark_item, .question, .problem, .subject_describe, section, div') ||
+      document.body;
+    return [...scope.querySelectorAll('img[src]')]
+      .filter((img) => /^https?:/i.test(img.src))
+      .filter((img) => {
+        const r = img.getBoundingClientRect();
+        return r.width >= 40 && r.height >= 24;
+      });
+  }
+
+  /** OCS 在 title 為空時會直接拋「題目為空」，這裡補一段隱形文字讓流程繼續 */
+  function ensureTitleText() {
+    const title = findTitleElement();
+    if (!title) return false;
+
+    const text = (title.textContent || '').replace(/\s+/g, '');
+    if (text.length > 1) return false;
+
+    const imgs = questionImages(title);
+    if (!imgs.length) return false;
+
+    document.querySelectorAll('[' + MARK_IMG + ']').forEach((n) => n.remove());
+    const span = document.createElement('span');
+    span.setAttribute(MARK_IMG, '1');
+    span.textContent = ' ' + IMAGE_TITLE_FALLBACK + ' ';
+    span.style.cssText = 'font-size:0;line-height:0;color:transparent;opacity:0;';
+    title.appendChild(span);
+    log('題目只有圖片，已補上佔位文字');
+    return true;
+  }
+
   /* ---------------- 注入 ---------------- */
 
   function inject(url) {
@@ -220,6 +257,7 @@
   }
 
   function tryInject() {
+    ensureTitleText();
     // 換題（題目容器被換掉）→ 重新注入
     if (injectedUrl && injectedOn && (!injectedOn.isConnected || !document.querySelector('[' + MARK + ']'))) {
       injectedUrl = '';
@@ -302,6 +340,7 @@
 
   // SPA 換頁／換題時保持運作
   setInterval(() => {
+    ensureTitleText();
     if (!document.querySelector('[' + MARK + ']')) {
       scanRoot(document, 'tick');
       scanIframes();
