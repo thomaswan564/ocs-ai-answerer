@@ -1717,9 +1717,9 @@ async function handle(request, env, ctx) {
 	const rawBody = await request.text();
 	const { params } = parseParams(request, url, rawBody);
 
-	// 記錄本次請求（Cache API，不消耗 KV 寫入配額）：排查「Failed to fetch」時看請求到底有沒有到
+	// 只記錄「真正的題目請求」：HEAD/空 GET 是連接測試，會蓋掉上一題的紀錄
 	// 說明：KV 免費額度每天只有 1000 次寫入，這裡若寫 KV 會直接吃掉一半配額
-	{
+	if (request.method !== 'HEAD' && (rawBody || params.title || params.question || params.q)) {
 		const snapshot = JSON.stringify({
 			ts: Date.now(),
 			time: new Date().toISOString(),
