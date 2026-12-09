@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OCS 音頻橋接（多平台）
 // @namespace    https://thomaswan.uk/
-// @version      2.6.0
+// @version      2.7.0
 // @description  為 OCS 網課助手而寫：把音頻網址補進題目文字（聽力題），並在「只有圖片、沒有文字」的題目補上佔位文字，避免 OCS 報「題目為空」。
 // @author       Thomas Wan
 // @match        *://*.chaoxing.com/*
@@ -250,7 +250,12 @@
 
   /* ---------------- 智慧樹新版考試介面 ---------------- */
 
+  // 已停用：實測合成 .subject_describe 會被 OCS 當成額外題目（6 題變 21 題）
   function synthZhihuishuTitle() {
+    return false;
+  }
+
+  function synthZhihuishuTitleDisabled() {
     if (!/(^|\.)zhihuishu\.com$/i.test(location.hostname)) return false;
     const qc = document.querySelector('.questionContent');
     if (!qc || qc.querySelector('[data-ocs-synth]')) return Boolean(qc && qc.querySelector('[data-ocs-synth]'));
@@ -482,8 +487,8 @@
 
   // SPA 換頁／換題時保持運作
   setInterval(() => {
+    document.querySelectorAll('[data-ocs-synth]').forEach((n) => n.remove());
     ensureTitleText();
-    synthZhihuishuTitle();
     if (!document.querySelector('[' + MARK + ']')) {
       scanRoot(document, 'tick');
       scanIframes();
