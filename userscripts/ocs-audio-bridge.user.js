@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OCS 音頻橋接（多平台）
 // @namespace    https://thomaswan.uk/
-// @version      2.2.0
+// @version      2.3.0
 // @description  為 OCS 網課助手而寫：把音頻網址補進題目文字（聽力題），並在「只有圖片、沒有文字」的題目補上佔位文字，避免 OCS 報「題目為空」。
 // @author       Thomas Wan
 // @match        *://*.chaoxing.com/*
@@ -59,7 +59,14 @@
         '.smallStem_describe > div:nth-child(2)',
         '.subject_describe',
         '.smallStem_describe',
-        '.topic_title'
+        '.topic_title',
+        // 智慧樹新版考試／複習介面（reviewTestOrExam / ET-content）
+        '.ETC-left .subject_describe',
+        '.ETC-left .question-title',
+        '.ETC-left .stem',
+        '.ETC-left .timu',
+        '.ET-content .subject_describe',
+        '.content-center .subject_describe'
       ]
     },
     {
@@ -321,6 +328,30 @@
     console.log('[音頻橋接] 候選區塊', rows);
   }
 
+  /** Alt+S：傾印目前題目區塊的子層結構（tag.class + 文字開頭） */
+  function dumpStructure() {
+    const root =
+      document.querySelector('.ETC-left') ||
+      document.querySelector('.content-center') ||
+      document.querySelector('.ET-content') ||
+      findTitleElement();
+    if (!root) { alert('找不到題目區塊'); return; }
+    const lines = [];
+    const walk = (el, depth) => {
+      if (depth > 3 || lines.length > 40) return;
+      [...el.children].forEach((child) => {
+        if (!isVisible(child)) return;
+        const txt = (child.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 50);
+        const cls = typeof child.className === 'string' ? child.className : '';
+        lines.push('  '.repeat(depth) + '<' + child.tagName.toLowerCase() + (cls ? '.' + cls.split(' ').slice(0, 2).join('.') : '') + '> ' + txt);
+        walk(child, depth + 1);
+      });
+    };
+    walk(root, 0);
+    alert('題目區塊結構（Alt+S）：\n\n' + lines.join('\n'));
+    console.log('[音頻橋接] 結構', lines);
+  }
+
   function manualInject() {
     scanRoot(document, 'manual');
     scanIframes();
@@ -375,6 +406,7 @@
         e.preventDefault();
         manualInject();
       }
+      if (e.altKey && e.key.toLowerCase() === 's') { e.preventDefault(); dumpStructure(); }
       if (e.altKey && e.key.toLowerCase() === 'd') {
         e.preventDefault();
         diagnose();
