@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OCS 音頻橋接（多平台）
 // @namespace    https://thomaswan.uk/
-// @version      2.1.0
+// @version      2.2.0
 // @description  為 OCS 網課助手而寫：把音頻網址補進題目文字（聽力題），並在「只有圖片、沒有文字」的題目補上佔位文字，避免 OCS 報「題目為空」。
 // @author       Thomas Wan
 // @match        *://*.chaoxing.com/*
@@ -52,7 +52,15 @@
       id: 'zhihuishu',
       name: '智慧樹',
       test: /(^|\.)zhihuishu\.com$/i,
-      selectors: ['.subject_describe', '.topic_title', '.question-content', '.examPaper_subject']
+      // 與 OCS zhs.ts 的 titleTransform 完全一致：
+      //   '.subject_describe > div, .smallStem_describe > div:nth-child(2)'
+      selectors: [
+        '.subject_describe > div',
+        '.smallStem_describe > div:nth-child(2)',
+        '.subject_describe',
+        '.smallStem_describe',
+        '.topic_title'
+      ]
     },
     {
       id: 'icourse163',
@@ -213,7 +221,8 @@
 
   /** OCS 在 title 為空時會直接拋「題目為空」，這裡補一段隱形文字讓流程繼續 */
   function ensureTitleText() {
-    const title = findTitleElement();
+    let title = findTitleElement();
+    title = textTarget(title);
     if (!title) return false;
 
     const text = (title.textContent || '').replace(/\s+/g, '');
@@ -234,8 +243,20 @@
 
   /* ---------------- 注入 ---------------- */
 
+  /** 有些平台 OCS 只讀「子 div」的文字（例如智慧樹 .subject_describe > div），
+   *  這時要把內容塞進那個子 div，而不是父容器。 */
+  function textTarget(el) {
+    if (!el) return null;
+    const firstDiv = el.querySelector(':scope > div');
+    // 容器本身沒有文字、但有子 div → 用子 div
+    const ownText = (el.textContent || '').replace(/\s+/g, '');
+    if (firstDiv && ownText === (firstDiv.textContent || '').replace(/\s+/g, '')) return firstDiv;
+    return el;
+  }
+
   function inject(url) {
-    const title = findTitleElement();
+    let title = findTitleElement();
+    title = textTarget(title);
     if (!title) {
       log('找不到題目容器');
       renderBadge();
@@ -270,6 +291,34 @@
     renderBadge();
     if (!found.size) return false;
     return inject([...found.keys()][0]);
+  }
+
+  /** Alt+D：列出畫面上可能是題目的區塊，方便回報選擇器 */
+  function diagnose() {
+    const rows = [];
+    const all = [...document.querySelectorAll('div, section, article, p, li')].filter(isVisible);
+    for (const el of all) {
+      const txt = (el.textContent || '').replace(/\s+/g, ' ').trim();
+      if (txt.length < 2 || txt.length > 1200) continue;
+      const hasBlank = /_{3,}|（\s*）|\(\s*\)/.test(txt);
+      const hasImg = el.querySelector('img[src]');
+      if (!hasBlank && !hasImg) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width < 120 || r.height < 20) continue;
+      rows.push({
+        cls: el.className && typeof el.className === 'string' ? el.className.slice(0, 60) : '',
+        txt: txt.slice(0, 40),
+        blank: hasBlank,
+        img: Boolean(hasImg),
+        area: Math.round(r.width * r.height)
+      });
+      if (rows.length >= 12) break;
+    }
+    const html = rows
+      .map((r, i) => i + 1 + '. .' + (r.cls || '(無 class)') + (r.blank ? ' [有底線]' : '') + (r.img ? ' [有圖]' : '') + '\n   ' + r.txt)
+      .join('\n\n');
+    alert('候選題目區塊（Alt+D）：\n\n' + (html || '找不到候選區塊'));
+    console.log('[音頻橋接] 候選區塊', rows);
   }
 
   function manualInject() {
@@ -325,6 +374,10 @@
       if (e.altKey && e.key.toLowerCase() === 'a') {
         e.preventDefault();
         manualInject();
+      }
+      if (e.altKey && e.key.toLowerCase() === 'd') {
+        e.preventDefault();
+        diagnose();
       }
     },
     true
