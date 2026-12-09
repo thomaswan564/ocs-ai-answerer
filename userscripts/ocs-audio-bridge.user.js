@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OCS 音頻橋接（多平台）
 // @namespace    https://thomaswan.uk/
-// @version      3.2.0
+// @version      3.3.0
 // @description  為 OCS 網課助手而寫：把音頻網址補進題目文字（聽力題），並在「只有圖片、沒有文字」的題目補上佔位文字，避免 OCS 報「題目為空」。
 // @author       Thomas Wan
 // @match        *://*.chaoxing.com/*
@@ -287,7 +287,10 @@
 
       // 直接插入文字節點（textContent / innerText 都一定能读到，不需要额外容器）
       const text = ' ' + parts.join(' ') + ' ';
-      [stem, name, qc.querySelector('.questionTitle')].forEach((host) => {
+      // 最深层的文字容器也要塞：pre.preStyle 与其中的 p（OCS 可能读这里）
+      const pre = stem && stem.querySelector('pre');
+      const p = pre && pre.querySelector('p');
+      [p, pre, stem, name, qc.querySelector('.questionTitle')].forEach((host) => {
         if (!host || host.getAttribute('data-ocs-synth-text')) return;
         host.setAttribute('data-ocs-synth-text', '1');
         host.appendChild(document.createTextNode(text));
