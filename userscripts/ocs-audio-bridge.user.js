@@ -31,7 +31,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '2.0.0';
+  const VERSION = '3.3.0';
 
   /* ---------------- 平台定義 ---------------- */
 
