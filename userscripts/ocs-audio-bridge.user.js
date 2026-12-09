@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OCS 音頻橋接（多平台）
 // @namespace    https://thomaswan.uk/
-// @version      3.0.0
+// @version      3.1.0
 // @description  為 OCS 網課助手而寫：把音頻網址補進題目文字（聽力題），並在「只有圖片、沒有文字」的題目補上佔位文字，避免 OCS 報「題目為空」。
 // @author       Thomas Wan
 // @match        *://*.chaoxing.com/*
@@ -261,49 +261,39 @@
     if (!cards.length) return false;
 
     cards.forEach((qc) => {
+      if (!isVisible(qc)) return;
+
+      const stem = qc.querySelector('.centent-pre');
       const name = qc.querySelector('.questionName');
-      if (!name) return;
-      const visible = isVisible(qc);
-      const hasText = Boolean(name.querySelector('[data-ocs-synth-text]'));
+      const stemText = (stem?.textContent || '').replace(/\s+/g, '');
+      const nameText = (name?.textContent || '').replace(/\s+/g, '');
 
-      if (!visible) {
-        name.classList.remove('subject_describe');
-        return;
-      }
+      // 已有文字（文字＋圖片題）→ 不用處理
+      if (stemText.length > 1 || nameText.length > 1) return;
 
-      name.classList.add('subject_describe');
+      const imgs = [...qc.querySelectorAll('.centent-pre img[src], .questionName img[src]')].map((i) => i.src);
+      if (!imgs.length) return;
 
-      if (hasText) {
-        const box = name.querySelector('[data-ocs-synth-text]');
-        const imgs = [...qc.querySelectorAll('.centent-pre img[src]')].map((i) => i.src);
-        const opts = [...qc.querySelectorAll('.radio-view > li')].slice(0, 8).map((li) => {
-          const letter = (li.querySelector('.letterSort')?.textContent || '').trim().replace('.', '');
-          const src = li.querySelector('.stem img[src], .preStyle img[src]')?.src || '';
-          const txt = (li.querySelector('.stem')?.textContent || '').trim();
-          return src ? '選項 ' + letter + ' 圖片 ' + src : txt ? '選項 ' + letter + ' ' + txt : '';
-        });
-        const parts = ['【圖片題】請看圖作答'];
-        imgs.slice(0, 3).forEach((u, i) => parts.push('題幹圖片' + (i + 1) + ' ' + u));
-        opts.filter(Boolean).forEach((p) => parts.push(p));
-        box.textContent = parts.join(' ');
-        return;
-      }
-
-      const div = document.createElement('div');
-      div.setAttribute('data-ocs-synth-text', '1');
-      div.style.cssText = 'position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden;font-size:0;';
-      const imgs = [...qc.querySelectorAll('.centent-pre img[src]')].map((i) => i.src);
       const opts = [...qc.querySelectorAll('.radio-view > li')].slice(0, 8).map((li) => {
         const letter = (li.querySelector('.letterSort')?.textContent || '').trim().replace('.', '');
         const src = li.querySelector('.stem img[src], .preStyle img[src]')?.src || '';
         const txt = (li.querySelector('.stem')?.textContent || '').trim();
         return src ? '選項 ' + letter + ' 圖片 ' + src : txt ? '選項 ' + letter + ' ' + txt : '';
       });
+
       const parts = ['【圖片題】請看圖作答'];
       imgs.slice(0, 3).forEach((u, i) => parts.push('題幹圖片' + (i + 1) + ' ' + u));
       opts.filter(Boolean).forEach((p) => parts.push(p));
-      div.textContent = parts.join(' ');
-      name.appendChild(div);
+
+      // 補在「題幹容器」內（OCS 會讀這裡的文字），不新增任何題目容器
+      const host = stem || name;
+      if (host && !host.querySelector('[data-ocs-synth-text]')) {
+        const div = document.createElement('div');
+        div.setAttribute('data-ocs-synth-text', '1');
+        div.style.cssText = 'position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden;font-size:0;';
+        div.textContent = parts.join(' ');
+        host.appendChild(div);
+      }
     });
     return true;
   }
