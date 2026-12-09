@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OCS 音頻橋接（多平台）
 // @namespace    https://thomaswan.uk/
-// @version      2.3.0
+// @version      2.4.0
 // @description  為 OCS 網課助手而寫：把音頻網址補進題目文字（聽力題），並在「只有圖片、沒有文字」的題目補上佔位文字，避免 OCS 報「題目為空」。
 // @author       Thomas Wan
 // @match        *://*.chaoxing.com/*
@@ -248,6 +248,41 @@
     return true;
   }
 
+  /* ---------------- 智慧樹新版考試介面 ---------------- */
+
+  function synthZhihuishuTitle() {
+    if (!/(^|\.)zhihuishu\.com$/i.test(location.hostname)) return false;
+    const qc = document.querySelector('.questionContent');
+    if (!qc || qc.querySelector('[data-ocs-synth]')) return Boolean(qc && qc.querySelector('[data-ocs-synth]'));
+
+    const stemImgs = [...qc.querySelectorAll('.centent-pre img[src], .questionName img[src]')].map((i) => i.src);
+    const optItems = [...qc.querySelectorAll('.radio-view > li')].slice(0, 8).map((li) => {
+      const letter = (li.querySelector('.letterSort')?.textContent || '').trim().replace('.', '');
+      const img = li.querySelector('.stem img[src], .preStyle img[src]');
+      const text = (li.querySelector('.stem')?.textContent || '').trim();
+      return { letter, src: img ? img.src : '', text };
+    });
+    if (!stemImgs.length && !optItems.some((o) => o.src || o.text)) return false;
+
+    const parts = ['【圖片題】請看圖作答'];
+    stemImgs.slice(0, 3).forEach((u, i) => parts.push('題幹圖片' + (i + 1) + ' ' + u));
+    optItems.forEach((o) => {
+      if (o.src) parts.push('選項 ' + (o.letter || '?') + ' 圖片 ' + o.src);
+      else if (o.text) parts.push('選項 ' + (o.letter || '?') + ' ' + o.text);
+    });
+
+    const wrap = document.createElement('div');
+    wrap.className = 'subject_describe';
+    wrap.setAttribute('data-ocs-synth', '1');
+    wrap.style.cssText = 'position:absolute;left:-9999px;top:0;width:1px;height:1px;overflow:hidden;font-size:0;';
+    const inner = document.createElement('div');
+    inner.textContent = parts.join(' ');
+    wrap.appendChild(inner);
+    qc.insertBefore(wrap, qc.firstChild);
+    log('智慧樹新版介面：已合成 hidden .subject_describe');
+    return true;
+  }
+
   /* ---------------- 注入 ---------------- */
 
   /** 有些平台 OCS 只讀「子 div」的文字（例如智慧樹 .subject_describe > div），
@@ -426,6 +461,7 @@
   // SPA 換頁／換題時保持運作
   setInterval(() => {
     ensureTitleText();
+    synthZhihuishuTitle();
     if (!document.querySelector('[' + MARK + ']')) {
       scanRoot(document, 'tick');
       scanIframes();
