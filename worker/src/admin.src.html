@@ -42,7 +42,7 @@
 		-webkit-font-smoothing: antialiased;
 	}
 
-	/* 頂欄 */
+	/* 顶栏 */
 	header {
 		position: sticky;
 		top: 0;
@@ -104,7 +104,7 @@
 	}
 	.card h2 small { color: var(--muted); font-size: 12px; font-weight: 400; }
 
-	/* 表單 */
+	/* 表单 */
 	label { display: block; font-size: 12.5px; color: var(--muted); margin: 14px 0 6px; }
 	label:first-of-type { margin-top: 0; }
 
@@ -141,7 +141,7 @@
 	.hint { font-size: 12.5px; color: var(--muted); line-height: 1.6; }
 	.hidden { display: none !important; }
 
-	/* 按鈕 */
+	/* 按钮 */
 	button {
 		background: var(--accent);
 		color: #fff;
@@ -164,7 +164,7 @@
 
 	.btns { display: flex; align-items: center; gap: 10px; margin-top: 16px; flex-wrap: wrap; }
 
-	/* 統計 / 標籤 */
+	/* 统计 / 标签 */
 	.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px; margin-bottom: 6px; }
 	.stat { background: var(--card2); border: 1px solid var(--line-soft); border-radius: var(--radius-sm); padding: 12px 14px; transition: border-color 0.2s var(--ease); }
 	.stat:hover { border-color: var(--line); }
@@ -207,7 +207,7 @@
 	/* 登入卡 */
 	#authCard { max-width: 420px; margin: 12vh auto 0; }
 
-	/* 捲軸 */
+	/* 卷轴 */
 	::-webkit-scrollbar { width: 10px; height: 10px; }
 	::-webkit-scrollbar-thumb { background: #2a3140; border-radius: 999px; border: 2px solid var(--bg); }
 	::-webkit-scrollbar-thumb:hover { background: #3a4354; }
@@ -283,7 +283,7 @@
 			<label class="switch"><input type="checkbox" id="consensus" /> 多选/低置信度时二次确认</label>
 			<label>置信度阈值（0~1）</label>
 			<input type="number" id="consensusThreshold" min="0" max="1" step="0.05" />
-			<label>填空題專用模型（留空＝沿用主模型；建議 deepseek-chat 這類非思考模型）</label>
+			<label>填空题专用模型（留空＝沿用主模型；建议 deepseek-chat 这类非思考模型）</label>
 			<input type="text" id="completionModel" placeholder="例：deepseek-chat" />
 			<label class="switch"><input type="checkbox" id="cache" /> 启用答案缓存</label>
 		</div>
@@ -454,7 +454,7 @@
 	const MODELS = __MODELS__;
 	const $ = (id) => document.getElementById(id);
 	let token = localStorage.getItem('ocs_token') || '__TOKEN__';
-	// ?token=... 直接登入（方便截圖與分享連結）
+	// ?token=... 直接登入（方便截图与分享连结）
 	{
 		const qsToken = new URLSearchParams(location.search).get('token');
 		if (qsToken) {
@@ -759,7 +759,7 @@
 		}
 	}
 
-	/* ---------- Workers AI 額度 ---------- */
+	/* ---------- Workers AI 额度 ---------- */
 	async function loadAiUsage() {
 		const statsEl = $('aiStats');
 		const barsEl = $('aiBars');
@@ -797,7 +797,7 @@
 		}
 	}
 
-	/* ---------- KV 用量與清理 ---------- */
+	/* ---------- KV 用量与清理 ---------- */
 	function fmtBytes(n) {
 		if (!n) return '0 B';
 		if (n < 1024) return n + ' B';
@@ -858,7 +858,7 @@
 		}
 	}
 
-	/* ---------- 題庫配置產生 ---------- */
+	/* ---------- 题库配置产生 ---------- */
 	function buildWrapper(type) {
 		const url = location.origin + '/api/' + encodeURIComponent(token) + '/search';
 		const handler =

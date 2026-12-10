@@ -1,81 +1,81 @@
 # 接入 OCS（AnswererWrapper）
 
-OCS 的題庫設定是一個 `AnswererWrapper` 陣列，規格見官方文件：<https://docs.ocsjs.com/docs/other/api> 。
+OCS 的题库设定是一个 `AnswererWrapper` 阵列，规格见官方文件：<https://docs.ocsjs.com/docs/other/api> 。
 
-## 貼上位置
+## 贴上位置
 
-`用戶腳本 → 選中 OCS 腳本 → 設定 → 答題 → 題庫設定`，把整個陣列貼上並儲存，然後**重新啟動該瀏覽器**讓設定生效。
+`用户脚本 → 选中 OCS 脚本 → 设定 → 答题 → 题库设定`，把整个阵列贴上并储存，然后**重新启动该浏览器**让设定生效。
 
-## 設定樣本
+## 设定样本
 
-見 [`examples/`](../examples)：
+见 [`examples/`](../examples)：
 
-| 檔案 | 用途 |
+| 档案 | 用途 |
 | --- | --- |
-| `wrapper.gm.json` | 部署於 Worker／自建網域（**建議**） |
-| `wrapper.fetch.json` | 同一網址但走瀏覽器 `fetch`（容易被 CORS／CSP 攔截） |
-| `wrapper.local.json` | 本機 Node 版（`http://127.0.0.1:8787`） |
+| `wrapper.gm.json` | 部署于 Worker／自建网域（**建议**） |
+| `wrapper.fetch.json` | 同一网址但走浏览器 `fetch`（容易被 CORS／CSP 拦截） |
+| `wrapper.local.json` | 本机 Node 版（`http://127.0.0.1:8787`） |
 
-## 欄位說明
+## 栏位说明
 
-| 欄位 | 值 | 說明 |
+| 栏位 | 值 | 说明 |
 | --- | --- | --- |
-| `url` | `https://<網域>/api/<ACCESS_TOKEN>/search` | token 放在**路徑**內，避免部分客戶端清掉 query |
-| `method` | `post` | 亦支援 `get`（參數放 query） |
-| `contentType` | `json` | 只影響 handler 收到的參數類型 |
-| `type` | `GM_xmlhttpRequest` | 經腳本管理器的跨域通道，繞開頁面 CORS／CSP |
-| `headers` | `{"Content-Type":"application/json"}` | 若不使用路徑 token，亦可加 `x-access-token` |
-| `data` | `title／type／options` = `${title}` `${type}` `${options}` | OCS 官方佔位符 |
-| `handler` | 回傳 `[題目, 答案]` | 失敗時回傳 `[提示, undefined]`，OCS 會顯示該提示 |
+| `url` | `https://<网域>/api/<ACCESS_TOKEN>/search` | token 放在**路径**内，避免部分客户端清掉 query |
+| `method` | `post` | 亦支援 `get`（参数放 query） |
+| `contentType` | `json` | 只影响 handler 收到的参数类型 |
+| `type` | `GM_xmlhttpRequest` | 经脚本管理器的跨域通道，绕开页面 CORS／CSP |
+| `headers` | `{"Content-Type":"application/json"}` | 若不使用路径 token，亦可加 `x-access-token` |
+| `data` | `title／type／options` = `${title}` `${type}` `${options}` | OCS 官方占位符 |
+| `handler` | 回传 `[题目, 答案]` | 失败时回传 `[提示, undefined]`，OCS 会显示该提示 |
 
-## 為何建議使用 GM_xmlhttpRequest
+## 为何建议使用 GM_xmlhttpRequest
 
-| 方式 | 會發生甚麼 |
+| 方式 | 会发生甚么 |
 | --- | --- |
-| `fetch` | 受頁面 **CORS** 與 **CSP（connect-src）** 限制，失敗時報 `TypeError: Failed to fetch`，請求根本送不出去 |
-| `GM_xmlhttpRequest` | 由腳本管理器代為發送，不受頁面 CSP 限制；跨域網域會彈出一次授權，勾選「總是允許」即可 |
+| `fetch` | 受页面 **CORS** 与 **CSP（connect-src）** 限制，失败时报 `TypeError: Failed to fetch`，请求根本送不出去 |
+| `GM_xmlhttpRequest` | 由脚本管理器代为发送，不受页面 CSP 限制；跨域网域会弹出一次授权，勾选「总是允许」即可 |
 
-部分腳本管理器（如腳本貓）會檢核腳本元資料的 `@connect`。若 GM 亦被攔截，請在腳本頭部加上：
+部分脚本管理器（如脚本猫）会检核脚本元资料的 `@connect`。若 GM 亦被拦截，请在脚本头部加上：
 
 ```
 // @connect your-worker.example.com
 ```
 
-或改用帶 `@connect *` 的「全網域通用版本」腳本。
+或改用带 `@connect *` 的「全网域通用版本」脚本。
 
-## 驗證是否接通
+## 验证是否接通
 
-1. 以瀏覽器開啟 `https://<網域>/health` → 應回傳 `{"code":1,"ok":true,...}`；
-2. 開啟 `https://<網域>/last` → 會顯示**最近一次收到的請求**（以快取保存，約一小時）；
-3. 在 OCS 內搜一題：
-   - `/last` 出現 `POST /api/<token>/search` → 請求已到達，問題在 OCS 端或回答端；
-   - `/last` 仍是舊的 → 請求沒有送出（跨域／白名單／網絡）。
+1. 以浏览器开启 `https://<网域>/health` → 应回传 `{"code":1,"ok":true,...}`；
+2. 开启 `https://<网域>/last` → 会显示**最近一次收到的请求**（以快取保存，约一小时）；
+3. 在 OCS 内搜一题：
+   - `/last` 出现 `POST /api/<token>/search` → 请求已到达，问题在 OCS 端或回答端；
+   - `/last` 仍是旧的 → 请求没有送出（跨域／白名单／网络）。
 
 ## 答案格式
 
-| 題型 | 回傳 |
+| 题型 | 回传 |
 | --- | --- |
-| 單選／判斷 | 選項字母，如 `B`（`answerFormat=text` 時回選項文字） |
-| 多選 | 以 `#` 串接，如 `A#C`（OCS 要求用特殊符號而非陣列） |
+| 单选／判断 | 选项字母，如 `B`（`answerFormat=text` 时回选项文字） |
+| 多选 | 以 `#` 串接，如 `A#C`（OCS 要求用特殊符号而非阵列） |
 | 填空 | 答案文字 |
 
-> 提醒：OCS 以「文字精確比對」為主，字母只屬後備。若發現選項對不上，可於控制台將「答案格式」改為 `text`（回選項原文），命中率最高。
+> 提醒：OCS 以「文字精确比对」为主，字母只属后备。若发现选项对不上，可于控制台将「答案格式」改为 `text`（回选项原文），命中率最高。
 
-## 關於選項次序調換
+## 关于选项次序调换
 
-OCS 對接的網站常常每次作答都打亂選項。本服務對此已作處理：
+OCS 对接的网站常常每次作答都打乱选项。本服务对此已作处理：
 
-- 快取按「答案文字」儲存，而非字母；
-- 命中後按**當前選項**重新對應字母；
-- 選項措辭微調（`氧氣` → `氧氣（O2）`）採用模糊比對，覆蓋率 ≥60% 才重用；
-- 若擔心 OCS 本身也快取了舊字母，可於控制台把「答案格式」改為 `text`，讓腳本按文字比對。
+- 快取按「答案文字」储存，而非字母；
+- 命中后按**当前选项**重新对应字母；
+- 选项措辞微调（`氧气` → `氧气（O2）`）采用模糊比对，覆盖率 ≥60% 才重用；
+- 若担心 OCS 本身也快取了旧字母，可于控制台把「答案格式」改为 `text`，让脚本按文字比对。
 
-## 圖片題（選用）
+## 图片题（选用）
 
-OCS 5.0 的「圖片題優化」會把題目／選項內的圖片轉成 base64，並透過
-`env.images`（base64 陣列）與 `env.suggestion_title`（圖片換成 `[圖片N]` 的文字）傳給題庫。
+OCS 5.0 的「图片题优化」会把题目／选项内的图片转成 base64，并透过
+`env.images`（base64 阵列）与 `env.suggestion_title`（图片换成 `[图片N]` 的文字）传给题库。
 
-本服務支援直接看圖作答，需要在題庫配置的 `data` 內加兩個「欄位解析器」：
+本服务支援直接看图作答，需要在题库配置的 `data` 内加两个「栏位解析器」：
 
 `json
 "data": {
@@ -87,51 +87,51 @@ OCS 5.0 的「圖片題優化」會把題目／選項內的圖片轉成 base64�
 }
 `
 
-> `images` 是陣列，不能寫成 `"${images}"`（會被轉成字串）；必須用 `handler` 直接取陣列。
+> `images` 是阵列，不能写成 `"${images}"`（会被转成字串）；必须用 `handler` 直接取阵列。
 
-可直接用範例檔：
+可直接用范例档：
 - `examples/wrapper.gm.images.json`（Worker 版）
-- `examples/wrapper.local.images.json`（本機版）
+- `examples/wrapper.local.images.json`（本机版）
 
-### 行為
+### 行为
 
-| 項目 | 說明 |
+| 项目 | 说明 |
 | --- | --- |
-| 圖片數量 | 最多 3 張，每張約 2MB（超過會忽略） |
-| Cloudflare 模型 | 自動改用視覺模型 `visionModel`（預設 `@cf/meta/llama-4-scout-17b-16e-instruct`） |
-| 外部 API | 可用「外部 API 視覺模型」填寫，例如 `gpt-4o-mini`、`glm-4v-plus`；留空則沿用目前模型 |
-| 快取 | 圖片題**不讀也不寫快取**（圖片內容無法用標題比對） |
-| 關閉 | 控制台「圖片題」取消勾選後，只按文字作答 |
+| 图片数量 | 最多 3 张，每张约 2MB（超过会忽略） |
+| Cloudflare 模型 | 自动改用视觉模型 `visionModel`（预设 `@cf/meta/llama-4-scout-17b-16e-instruct`） |
+| 外部 API | 可用「外部 API 视觉模型」填写，例如 `gpt-4o-mini`、`glm-4v-plus`；留空则沿用目前模型 |
+| 快取 | 图片题**不读也不写快取**（图片内容无法用标题比对） |
+| 关闭 | 控制台「图片题」取消勾选后，只按文字作答 |
 
 ### 注意
 
-- 必須在 OCS 內開啟「圖片題優化」，否則 `images` 為空。
-- 模型必須支援視覺輸入，純文字模型會回「無法解析模型輸出」或忽略圖片。
-- 圖片較多時 token 消耗與延遲都會上升。
+- 必须在 OCS 内开启「图片题优化」，否则 `images` 为空。
+- 模型必须支援视觉输入，纯文字模型会回「无法解析模型输出」或忽略图片。
+- 图片较多时 token 消耗与延迟都会上升。
 
-### 未開啟「圖片題優化」時會怎樣
+### 未开启「图片题优化」时会怎样
 
-若 OCS 沒有把圖片轉成 base64，題目文字裡通常只剩圖片網址，例如：
+若 OCS 没有把图片转成 base64，题目文字里通常只剩图片网址，例如：
 
 ```
 【Fill in the Blank】 https://p.ananas.chaoxing.com/star3/origin/xxxx.png
 ```
 
-本服務會嘗試由伺服器抓那張圖再交給視覺模型，但**部分圖床（例如超星）會封鎖雲端來源**，
-抓取失敗時只能按文字作答（會回「題目圖片無法訪問」）。所以：
+本服务会尝试由伺服器抓那张图再交给视觉模型，但**部分图床（例如超星）会封锁云端来源**，
+抓取失败时只能按文字作答（会回「题目图片无法访问」）。所以：
 
-> **要穩定支援圖片題，請在 OCS 開啟「圖片題優化」**，讓瀏覽器直接把圖片轉成 base64 傳過來。
+> **要稳定支援图片题，请在 OCS 开启「图片题优化」**，让浏览器直接把图片转成 base64 传过来。
 
-### 建議設定
+### 建议设定
 
-1. OCS → 設定 → 答題 → 勾選「圖片題優化」
-2. 題庫配置用 `examples/wrapper.gm.images.json`（或控制台「複製帶圖片的題庫配置」）
-3. 控制台「圖片題」保持開啟
+1. OCS → 设定 → 答题 → 勾选「图片题优化」
+2. 题库配置用 `examples/wrapper.gm.images.json`（或控制台「复制带图片的题库配置」）
+3. 控制台「图片题」保持开启
 
-### 實測
+### 实测
 
-| 情境 | 結果 |
+| 情境 | 结果 |
 | --- | --- |
-| 直接傳 base64 圖片 | ✅ 看圖作答（紅／綠／紫／橙都答對） |
-| 文字只有一般圖床網址 | ✅ 伺服器抓圖後作答 |
-| 文字只有超星網址 | ⚠️ 403，需改用 OCS 圖片題優化 |
+| 直接传 base64 图片 | ✅ 看图作答（红／绿／紫／橙都答对） |
+| 文字只有一般图床网址 | ✅ 伺服器抓图后作答 |
+| 文字只有超星网址 | ⚠️ 403，需改用 OCS 图片题优化 |

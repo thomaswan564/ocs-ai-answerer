@@ -1,6 +1,6 @@
 [
   {
-    "name": "AI 題庫（本機，含圖片題）",
+    "name": "AI 题库（本机，含图片题）",
     "homepage": "http://127.0.0.1:8787/health",
     "url": "http://127.0.0.1:8787/search",
     "method": "post",
@@ -14,6 +14,6 @@
       "images": { "handler": "return (env) => env.images" },
       "suggestion_title": { "handler": "return (env) => env.suggestion_title" }
     },
-    "handler": "return (res) => { if (typeof res === 'string') { try { res = JSON.parse(res); } catch (e) { return ['AI 題庫回傳非 JSON：' + String(res).slice(0, 80), undefined]; } } if (!res) return undefined; if (res.code === 1 && res.answer) return [res.question || undefined, res.answer]; return [res.msg || 'AI 題庫請求失敗', undefined]; };"
+    "handler": "return (res) => { if (typeof res === 'string') { try { res = JSON.parse(res); } catch (e) { return ['AI 题库回传非 JSON：' + String(res).slice(0, 80), undefined]; } } if (!res) return undefined; if (res.code === 1 && res.answer) return [res.question || undefined, res.answer]; return [res.msg || 'AI 题库请求失败', undefined]; };"
   }
 ]

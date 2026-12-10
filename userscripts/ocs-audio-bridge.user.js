@@ -2,7 +2,7 @@
 // @name         OCS 音频桥接（多平台）
 // @namespace    https://thomaswan.uk/
 // @version      3.6.0
-// @description  为 OCS 網課助手而寫：把音频網址補進题目文字（聽力题），並在「只有图片、沒有文字」的题目補上佔位文字，避免 OCS 報「题目为空」。
+// @description  为 OCS 网课助手而写：把音频网址补进题目文字（听力题），并在「只有图片、没有文字」的题目补上占位文字，避免 OCS 报「题目为空」。
 // @author       Thomas Wan
 // @match        *://*.chaoxing.com/*
 // @match        *://*.xuexitong.com/*
@@ -18,14 +18,14 @@
 // ==/UserScript==
 
 /**
- * OCS 的题庫接口沒有 audio 欄位（只有 title / options / type / images），
- * 所以聽力题的音频永遠傳不到题庫。这支腳本負責把音频網址「補」進题目文字。
+ * OCS 的题库接口没有 audio 栏位（只有 title / options / type / images），
+ * 所以听力题的音频永远传不到题库。这支脚本负责把音频网址「补」进题目文字。
  *
  * 多平台策略：
- *   1. 先认平台（hostname），用该平台的题目容器選擇器
- *   2. 认不出就用通用選擇器 + 文字特徵（含 ___ 或 （ ）的區塊）
- *   3. 音频来源：<audio> / <source> / data-* 屬性 / XHR 与 fetch 攔截 / 同源 iframe
- *   4. 右下角徽章显示狀態，点一下或 Alt+A 可手动注入
+ *   1. 先认平台（hostname），用该平台的题目容器选择器
+ *   2. 认不出就用通用选择器 + 文字特征（含 ___ 或 （ ）的区块）
+ *   3. 音频来源：<audio> / <source> / data-* 属性 / XHR 与 fetch 拦截 / 同源 iframe
+ *   4. 右下角徽章显示状态，点一下或 Alt+A 可手动注入
  */
 
 (function () {
@@ -33,24 +33,24 @@
 
   const VERSION = '3.6.0';
 
-  /* ---------------- 平台定義 ---------------- */
+  /* ---------------- 平台定义 ---------------- */
 
   const PLATFORMS = [
     {
       id: 'chaoxing',
-      name: '超星／學習通',
+      name: '超星／学习通',
       test: /(^|\.)(chaoxing\.com|xuexitong\.com)$/i,
       selectors: ['.Zy_TItle .clearfix', '.Zy_TItle', '.TiMu .clearfix', '.TiMu', '.questionLi .mark_name', '.questionLi', '.mark_item']
     },
     {
       id: 'icve',
-      name: '智慧職教',
+      name: '智慧职教',
       test: /(^|\.)icve\.com\.cn$/i,
       selectors: ['.e-q-body', '.question-content', '.questionLi', '.mark_item', '.q_content']
     },
     {
       id: 'zhihuishu',
-      name: '智慧樹',
+      name: '智慧树',
       test: /(^|\.)zhihuishu\.com$/i,
       // 与 OCS zhs.ts 的 titleTransform 完全一致：
       //   '.subject_describe > div, .smallStem_describe > div:nth-child(2)'
@@ -60,7 +60,7 @@
         '.subject_describe',
         '.smallStem_describe',
         '.topic_title',
-        // 智慧樹新版考试／複習介面（reviewTestOrExam / ET-content）
+        // 智慧树新版考试／复习介面（reviewTestOrExam / ET-content）
         '.ETC-left .subject_describe',
         '.ETC-left .question-title',
         '.ETC-left .stem',
@@ -71,19 +71,19 @@
     },
     {
       id: 'icourse163',
-      name: '中國大學 MOOC',
+      name: '中国大学 MOOC',
       test: /(^|\.)icourse163\.org$/i,
       selectors: ['.j-question', '.u-question', '.m-question', '.question']
     },
     {
       id: 'xuetangx',
-      name: '學堂在線',
+      name: '学堂在线',
       test: /(^|\.)xuetangx\.com$/i,
       selectors: ['.problem', '.question', '.problem-statement']
     },
     {
       id: 'yuketang',
-      name: '雨課堂',
+      name: '雨课堂',
       test: /(^|\.)yuketang\.cn$/i,
       selectors: ['.problem', '.question-item', '.question']
     },
@@ -101,13 +101,13 @@
     label: '音频',
     hidden: true,
     debug: true,
-    // 額外的通用選擇器（会排在平台選擇器之后）
+    // 额外的通用选择器（会排在平台选择器之后）
     extraSelectors: ['.subject_describe', '.topic_title', '.question-title', '.stem', '.problem-statement']
   };
 
   const MARK = 'data-ocs-audio';
 
-  /* ---------- 智慧樹純图片题：强制往 <p> 塞字 ---------- */
+  /* ---------- 智慧树纯图片题：强制往 <p> 塞字 ---------- */
   function forceStemText() {
     if (!/(^|\.)zhihuishu\.com$/i.test(location.hostname)) return;
     document.querySelectorAll('.centent-pre pre.preStyle p').forEach((p) => {
@@ -144,13 +144,13 @@
   let injectedUrl = '';
   let injectedOn = null;
 
-  /* ---------------- 狀態徽章 ---------------- */
+  /* ---------------- 状态徽章 ---------------- */
 
   const badge = document.createElement('div');
   badge.style.cssText =
     'position:fixed;right:12px;bottom:12px;z-index:2147483647;font:12px/1.5 -apple-system,"Segoe UI","PingFang TC",sans-serif;' +
     'background:rgba(0,0,0,.8);color:#fff;padding:6px 10px;border-radius:8px;cursor:pointer;user-select:none;box-shadow:0 4px 16px rgba(0,0,0,.3)';
-  badge.title = '点一下手动注入音频網址（或按 Alt+A）';
+  badge.title = '点一下手动注入音频网址（或按 Alt+A）';
   badge.addEventListener('click', () => manualInject());
 
   function renderBadge() {
@@ -195,7 +195,7 @@
     });
   }
 
-  /* ---------------- 攔截網路请求 ---------------- */
+  /* ---------------- 拦截网路请求 ---------------- */
 
   const origOpen = XMLHttpRequest.prototype.open;
   XMLHttpRequest.prototype.open = function (method, url) {
@@ -231,7 +231,7 @@
         return nodes.sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top)[0];
       }
     }
-    // 文字特徵兜底：找含底線／括號且長度合理的區塊
+    // 文字特征兜底：找含底线／括号且长度合理的区块
     const cand = [...document.querySelectorAll('div, p, section')].filter((el) => {
       if (!isVisible(el)) return false;
       const t = el.textContent || '';
@@ -240,7 +240,7 @@
     return cand.sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top)[0] || null;
   }
 
-  /* ---------------- 只有图片、沒有文字 ---------------- */
+  /* ---------------- 只有图片、没有文字 ---------------- */
 
   function questionImages(title) {
     const scope =
@@ -254,7 +254,7 @@
       });
   }
 
-  /** OCS 在 title 为空时会直接拋「题目为空」，这里補一段隱形文字讓流程繼續 */
+  /** OCS 在 title 为空时会直接抛「题目为空」，这里补一段隐形文字让流程继续 */
   function ensureTitleText() {
     let title = findTitleElement();
     title = textTarget(title);
@@ -272,16 +272,16 @@
     span.textContent = ' ' + IMAGE_TITLE_FALLBACK + ' ';
     span.style.cssText = 'font-size:0;line-height:0;color:transparent;opacity:0;';
     title.appendChild(span);
-    log('题目只有图片，已補上佔位文字');
+    log('题目只有图片，已补上占位文字');
     return true;
   }
 
-  /* ---------------- 智慧樹新版考试介面 ---------------- */
+  /* ---------------- 智慧树新版考试介面 ---------------- */
 
   /**
-   * 智慧樹新版考试介面（.questionContent / .ET-content）
-   * 做法：不新增節點，只把「看得見的」题目卡就地标成 .subject_describe，
-   *      並在同一節點內補一段图片網址文字，避免 OCS 數到隱藏题目或多出题目。
+   * 智慧树新版考试介面（.questionContent / .ET-content）
+   * 做法：不新增节点，只把「看得见的」题目卡就地标成 .subject_describe，
+   *      并在同一节点内补一段图片网址文字，避免 OCS 数到隐藏题目或多出题目。
    */
   function synthZhihuishuTitle() {
     if (!/(^|\.)zhihuishu\.com$/i.test(location.hostname)) return false;
@@ -296,7 +296,7 @@
       const stemText = (stem?.textContent || '').replace(/\s+/g, '');
       const nameText = (name?.textContent || '').replace(/\s+/g, '');
 
-      // 已有文字（文字＋图片题）→ 不用處理
+      // 已有文字（文字＋图片题）→ 不用处理
       if (stemText.length > 1 || nameText.length > 1) return;
 
       const imgs = [...qc.querySelectorAll('.centent-pre img[src], .questionName img[src]')].map((i) => i.src);
@@ -313,7 +313,7 @@
       imgs.slice(0, 3).forEach((u, i) => parts.push('题干图片' + (i + 1) + ' ' + u));
       opts.filter(Boolean).forEach((p) => parts.push(p));
 
-      // 直接插入文字節點（textContent / innerText 都一定能读到，不需要额外容器）
+      // 直接插入文字节点（textContent / innerText 都一定能读到，不需要额外容器）
       const text = ' ' + parts.join(' ') + ' ';
       // 最深层的文字容器也要塞：pre.preStyle 与其中的 p（OCS 可能读这里）
       const pre = stem && stem.querySelector('pre');
@@ -348,7 +348,7 @@
       else if (o.text) parts.push('选项 ' + (o.letter || '?') + ' ' + o.text);
     });
 
-    // body 全域副本：对应 document.querySelector('.subject_describe') 这种寫法
+    // body 全域副本：对应 document.querySelector('.subject_describe') 这种写法
     if (!document.querySelector('body > .subject_describe[data-ocs-synth]')) {
       const gw = document.createElement('div');
       gw.className = 'subject_describe';
@@ -369,7 +369,7 @@
     wrap.appendChild(inner);
     qc.insertBefore(wrap, qc.firstChild);
 
-    // 再把同一段文字補進 .questionTitle（有些版本 OCS 读的是这里）
+    // 再把同一段文字补进 .questionTitle（有些版本 OCS 读的是这里）
     const qt = qc.querySelector('.questionTitle');
     if (qt && !qt.querySelector('[data-ocs-synth-title]')) {
       const tip = document.createElement('span');
@@ -378,18 +378,18 @@
       tip.style.cssText = 'position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden;font-size:0;';
       qt.appendChild(tip);
     }
-    log('智慧樹新版介面：已合成 hidden .subject_describe');
+    log('智慧树新版介面：已合成 hidden .subject_describe');
     return true;
   }
 
   /* ---------------- 注入 ---------------- */
 
-  /** 有些平台 OCS 只读「子 div」的文字（例如智慧樹 .subject_describe > div），
-   *  这时要把內容塞進那个子 div，而不是父容器。 */
+  /** 有些平台 OCS 只读「子 div」的文字（例如智慧树 .subject_describe > div），
+   *  这时要把内容塞进那个子 div，而不是父容器。 */
   function textTarget(el) {
     if (!el) return null;
     const firstDiv = el.querySelector(':scope > div');
-    // 容器本身沒有文字、但有子 div → 用子 div
+    // 容器本身没有文字、但有子 div → 用子 div
     const ownText = (el.textContent || '').replace(/\s+/g, '');
     if (firstDiv && ownText === (firstDiv.textContent || '').replace(/\s+/g, '')) return firstDiv;
     return el;
@@ -420,7 +420,7 @@
 
   function tryInject() {
     ensureTitleText();
-    // 換题（题目容器被換掉）→ 重新注入
+    // 换题（题目容器被换掉）→ 重新注入
     if (injectedUrl && injectedOn && (!injectedOn.isConnected || !document.querySelector('[' + MARK + ']'))) {
       injectedUrl = '';
       injectedOn = null;
@@ -434,7 +434,7 @@
     return inject([...found.keys()][0]);
   }
 
-  /** Alt+D：列出畫面上可能是题目的區塊，方便回報選擇器 */
+  /** Alt+D：列出画面上可能是题目的区块，方便回报选择器 */
   function diagnose() {
     const rows = [];
     const all = [...document.querySelectorAll('div, section, article, p, li')].filter(isVisible);
@@ -456,20 +456,20 @@
       if (rows.length >= 12) break;
     }
     const html = rows
-      .map((r, i) => i + 1 + '. .' + (r.cls || '(无 class)') + (r.blank ? ' [有底線]' : '') + (r.img ? ' [有图]' : '') + '\n   ' + r.txt)
+      .map((r, i) => i + 1 + '. .' + (r.cls || '(无 class)') + (r.blank ? ' [有底线]' : '') + (r.img ? ' [有图]' : '') + '\n   ' + r.txt)
       .join('\n\n');
-    alert('候選题目區塊（Alt+D）：\n\n' + (html || '找不到候選區塊'));
-    console.log('[音频桥接] 候選區塊', rows);
+    alert('候选题目区块（Alt+D）：\n\n' + (html || '找不到候选区块'));
+    console.log('[音频桥接] 候选区块', rows);
   }
 
-  /** Alt+S：傾印目前题目區塊的子層结構（tag.class + 文字开頭） */
+  /** Alt+S：倾印目前题目区块的子层结构（tag.class + 文字开头） */
   function dumpStructure() {
     const root =
       document.querySelector('.ETC-left') ||
       document.querySelector('.content-center') ||
       document.querySelector('.ET-content') ||
       findTitleElement();
-    if (!root) { alert('找不到题目區塊'); return; }
+    if (!root) { alert('找不到题目区块'); return; }
     const lines = [];
     const walk = (el, depth) => {
       if (depth > 3 || lines.length > 40) return;
@@ -482,8 +482,8 @@
       });
     };
     walk(root, 0);
-    alert('题目區塊结構（Alt+S）：\n\n' + lines.join('\n'));
-    console.log('[音频桥接] 结構', lines);
+    alert('题目区块结构（Alt+S）：\n\n' + lines.join('\n'));
+    console.log('[音频桥接] 结构', lines);
   }
 
   function manualInject() {
@@ -492,14 +492,14 @@
     const url = [...found.keys()][0] || window.__ocsAudioSrc;
     if (!url) {
       alert(
-        '找不到音频網址。\n\n可以试：\n1. 先按一下播放\n2. F12 → Network → 篩選 media，看有沒有 .mp3 请求\n3. 若在跨域 iframe，腳本读不到（瀏覽器限制）'
+        '找不到音频网址。\n\n可以试：\n1. 先按一下播放\n2. F12 → Network → 筛选 media，看有没有 .mp3 请求\n3. 若在跨域 iframe，脚本读不到（浏览器限制）'
       );
       return;
     }
     inject(url);
   }
 
-  /* ---------------- 排程与監聽 ---------------- */
+  /* ---------------- 排程与监听 ---------------- */
 
   let timer = null;
   function schedule() {
@@ -511,7 +511,7 @@
 
   new MutationObserver(() => schedule()).observe(document.documentElement, { childList: true, subtree: true });
 
-  // 攔 Audio 建構与 play（播放器可能不把 src 寫進 DOM）
+  // 拦 Audio 建构与 play（播放器可能不把 src 写进 DOM）
   const OA = window.Audio;
   window.Audio = function (src) {
     const a = new OA(src);
@@ -554,10 +554,10 @@
     scanIframes();
     renderBadge();
     schedule();
-    log('v' + VERSION + ' 已啟動 · 平台：' + platform.name);
+    log('v' + VERSION + ' 已启动 · 平台：' + platform.name);
   });
 
-  // SPA 換页／換题时保持運作
+  // SPA 换页／换题时保持运作
   setInterval(() => {
     document.querySelectorAll('[data-ocs-synth]').forEach((n) => n.remove());
     ensureTitleText();

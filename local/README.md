@@ -1,21 +1,21 @@
-# 本機 Node 版（零依賴）
+# 本机 Node 版（零依赖）
 
-為 **OCS 網課助手** 提供問答服務的本機小服務：OCS 把題目送往本機 127.0.0.1，服務呼叫大型模型後按 OCS 的格式回傳答案。
+为 **OCS 网课助手** 提供问答服务的本机小服务：OCS 把题目送往本机 127.0.0.1，服务呼叫大型模型后按 OCS 的格式回传答案。
 
-## 快速開始
+## 快速开始
 
 ```bash
-cp config.example.json config.json    # 填寫 apiKey（或先將 provider 設為 mock 試跑）
+cp config.example.json config.json    # 填写 apiKey（或先将 provider 设为 mock 试跑）
 node server.mjs
 ```
 
-Windows 亦可直接雙擊 `start.cmd`（首次會自動複製設定並提示你填寫）。
+Windows 亦可直接双击 `start.cmd`（首次会自动复制设定并提示你填写）。
 
-啟動後：
+启动后：
 
-- 控制台：<http://127.0.0.1:8787/>（會自動開啟瀏覽器）
-- 健康檢查：<http://127.0.0.1:8787/health>
-- 單題測試：
+- 控制台：<http://127.0.0.1:8787/>（会自动开启浏览器）
+- 健康检查：<http://127.0.0.1:8787/health>
+- 单题测试：
 
 ```bash
 curl -X POST http://127.0.0.1:8787/search -H "Content-Type: application/json" \
@@ -24,25 +24,25 @@ curl -X POST http://127.0.0.1:8787/search -H "Content-Type: application/json" \
 
 ## 接入 OCS
 
-將 `examples/wrapper.local.json` 內的設定貼到 OCS 的題庫設定（用戶腳本 → OCS 腳本 → 設定 → 答題 → 題庫設定）。
+将 `examples/wrapper.local.json` 内的设定贴到 OCS 的题库设定（用户脚本 → OCS 脚本 → 设定 → 答题 → 题库设定）。
 
-> 由於頁面為 https，直接以 `fetch` 請求 `http://127.0.0.1` 可能被混合內容攔截，建議使用 `type: "GM_xmlhttpRequest"`。
+> 由于页面为 https，直接以 `fetch` 请求 `http://127.0.0.1` 可能被混合内容拦截，建议使用 `type: "GM_xmlhttpRequest"`。
 
-## 設定項
+## 设定项
 
-| 欄位 | 說明 |
+| 栏位 | 说明 |
 | --- | --- |
-| `provider` | `deepseek`／`mock`（離線假資料，用於驗證鏈路） |
-| `baseURL`／`model` | OpenAI 相容介面網址與模型 |
-| `apiKey` | 你的密鑰（亦可使用環境變數 `AI_API_KEY`） |
-| `answerFormat` | `letter`（回字母）或 `text`（回選項文字） |
-| `port` | 連接埠，預設 8787 |
-| `cache` | 同題快取，避免重複扣費 |
+| `provider` | `deepseek`／`mock`（离线假资料，用于验证链路） |
+| `baseURL`／`model` | OpenAI 相容介面网址与模型 |
+| `apiKey` | 你的密钥（亦可使用环境变数 `AI_API_KEY`） |
+| `answerFormat` | `letter`（回字母）或 `text`（回选项文字） |
+| `port` | 连接埠，预设 8787 |
+| `cache` | 同题快取，避免重复扣费 |
 
-## 檔案
+## 档案
 
-| 檔案 | 說明 |
+| 档案 | 说明 |
 | --- | --- |
-| `server.mjs` | 服務本體（零依賴，Node 18+） |
-| `config.example.json` | 設定範本 |
-| `test-handler.mjs` | 驗證 OCS 的 handler 能否正確解析回傳 |
+| `server.mjs` | 服务本体（零依赖，Node 18+） |
+| `config.example.json` | 设定范本 |
+| `test-handler.mjs` | 验证 OCS 的 handler 能否正确解析回传 |

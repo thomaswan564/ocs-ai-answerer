@@ -58,7 +58,7 @@ const DEFAULT_CONFIG = {
 	temperature: 0,
 	maxTokens: 512,
 	answerFormat: 'text',
-	// 圖片題：把 OCS 傳來的圖片交給視覺模型（OpenAI 相容的 vision 模型）
+	// 图片题：把 OCS 传来的图片交给视觉模型（OpenAI 相容的 vision 模型）
 	visionEnabled: true,
 	// 留空表示沿用 model；例如 gpt-4o-mini / glm-4v / qwen-vl-max
 	visionModel: '',
@@ -174,7 +174,7 @@ function optionTextList(options) {
 	return parseOptions(options).lines.map((l) => l.replace(/^[A-Za-z]\s*[.、．:：)）]\s*/, '').trim());
 }
 
-/** 圖片題上限：最多 3 張、每張約 2MB */
+/** 图片题上限：最多 3 张、每张约 2MB */
 const VISION_MAX_IMAGES = 3;
 const VISION_MAX_BYTES = 2 * 1024 * 1024;
 
@@ -231,7 +231,7 @@ function buildMessages(q, force) {
 
 	const imgs = Array.isArray(q.images) ? q.images.filter(Boolean) : [];
 	if (imgs.length) {
-		user += ['', '【圖片題】本題附有 ' + imgs.length + ' 張圖片，請先仔細看圖再作答；若圖片內容與文字描述不一致，以圖片為準。'].join('\n');
+		user += ['', '【图片题】本题附有 ' + imgs.length + ' 张图片，请先仔细看图再作答；若图片内容与文字描述不一致，以图片为准。'].join('\n');
 	}
 
 	const system = { role: 'system', content: config.systemPrompt || DEFAULT_SYSTEM_PROMPT };

@@ -1,16 +1,16 @@
 /**
- * OCS AI 題庫 Worker（含網頁設定台）
+ * OCS AI 题库 Worker（含网页设定台）
  *
  * 路由：
- *   GET  /            設定台（前端頁面，見 admin.html）
- *   GET  /api/settings 讀取目前設定（需 token）
- *   POST /api/settings 儲存設定（需 token）
- *   POST /api/test     用目前設定試答一題（需 token，不走快取）
- *   POST /search       正式搜題（OCS 用）
- *   GET  /health       健康檢查
- *   GET  /last         最近一次請求（排查用）
+ *   GET  /            设定台（前端页面，见 admin.html）
+ *   GET  /api/settings 读取目前设定（需 token）
+ *   POST /api/settings 储存设定（需 token）
+ *   POST /api/test     用目前设定试答一题（需 token，不走快取）
+ *   POST /search       正式搜题（OCS 用）
+ *   GET  /health       健康检查
+ *   GET  /last         最近一次请求（排查用）
  *
- * 設定存於 KV（binding: OCS_SETTINGS），未設定時用 wrangler.toml 的 [vars] 預設值。
+ * 设定存于 KV（binding: OCS_SETTINGS），未设定时用 wrangler.toml 的 [vars] 预设值。
  */
 import ADMIN_HTML from './admin.page.js';
 
@@ -141,11 +141,11 @@ function parseOptions(options) {
 	return { lines, map, lettered };
 }
 
-/** 圖片題上限：最多 3 張、每張約 2MB（base64 長度按 0.75 折算） */
+/** 图片题上限：最多 3 张、每张约 2MB（base64 长度按 0.75 折算） */
 const VISION_MAX_IMAGES = 3;
 const VISION_MAX_BYTES = 2 * 1024 * 1024;
 
-/** 把 OCS 傳來的 images 統一成 data URL 陣列；不合法或過大的直接忽略 */
+/** 把 OCS 传来的 images 统一成 data URL 阵列；不合法或过大的直接忽略 */
 function normalizeImages(input) {
 	let list = input;
 	if (typeof list === 'string') {
@@ -182,7 +182,7 @@ function normalizeImages(input) {
 	return out;
 }
 
-/** 從題目／選項文字裡找出圖片網址（OCS 未開圖片題優化時，圖片會以 URL 形式留在文字中） */
+/** 从题目／选项文字里找出图片网址（OCS 未开图片题优化时，图片会以 URL 形式留在文字中） */
 function extractImageUrls(text) {
 	const s = String(text || '');
 	const re = /https?:\/\/[^\s"'<>()]+?\.(?:png|jpe?g|webp|gif)(?:\?[^\s"'<>()]*)?/gi;
@@ -196,7 +196,7 @@ function extractImageUrls(text) {
 	return out;
 }
 
-/** 阻擋內網位址，避免 SSRF */
+/** 阻挡内网位址，避免 SSRF */
 function isSafeImageUrl(raw) {
 	try {
 		const u = new URL(raw);
@@ -215,13 +215,13 @@ function isSafeImageUrl(raw) {
 	}
 }
 
-/** 伺服器端抓圖 → data URL；失敗回 null（不影響文字作答） */
+/** 伺服器端抓图 → data URL；失败回 null（不影响文字作答） */
 async function fetchImageAsDataUrl(raw) {
 	if (!isSafeImageUrl(raw)) return null;
 	const controller = new AbortController();
 	const timer = setTimeout(() => controller.abort(), 6000);
 	try {
-		// 部分圖床（超星等）會檢查 Referer；帶上同網域或常見來源
+		// 部分图床（超星等）会检查 Referer；带上同网域或常见来源
 		const referer = (() => {
 			try {
 				const h = new URL(raw).hostname;
@@ -263,7 +263,7 @@ async function fetchImageAsDataUrl(raw) {
 	}
 }
 
-/** 沒有 images 時，嘗試從題目／選項內的圖片網址補救（最多 2 張） */
+/** 没有 images 时，尝试从题目／选项内的图片网址补救（最多 2 张） */
 async function resolveImagesFromText(q) {
 	if (Array.isArray(q.images) && q.images.length) return q.images;
 	const urls = extractImageUrls([q.title, q.options].filter(Boolean).join('\n')).slice(0, 2);
@@ -272,10 +272,10 @@ async function resolveImagesFromText(q) {
 	return results.filter(Boolean);
 }
 
-/** 音頻上限 8MB */
+/** 音频上限 8MB */
 const AUDIO_MAX_BYTES = 8 * 1024 * 1024;
 
-/** 從文字中找出音頻網址 */
+/** 从文字中找出音频网址 */
 function extractAudioUrls(text) {
 	const s = String(text || '');
 	const re = /https?:\/\/[^\s"'<>()]+?\.(?:mp3|wav|m4a|ogg|aac|flac|opus|webm)(?:\?[^\s"'<>()]*)?/gi;
@@ -289,7 +289,7 @@ function extractAudioUrls(text) {
 	return out;
 }
 
-/** 抓音頻並轉成 base64 */
+/** 抓音频并转成 base64 */
 async function fetchAudioBase64(raw) {
 	if (!isSafeImageUrl(raw)) return null;
 	const controller = new AbortController();
@@ -339,7 +339,7 @@ function base64ToBytes(b64) {
 	return bytes;
 }
 
-/** mime → 副檔名（OpenAI Whisper 依副檔名判斷格式，錯副檔名會回 400） */
+/** mime → 副档名（OpenAI Whisper 依副档名判断格式，错副档名会回 400） */
 function audioExt(mime) {
 	const m = String(mime || '').toLowerCase();
 	if (m.includes('wav')) return { ext: 'wav', type: 'audio/wav' };
@@ -352,7 +352,7 @@ function audioExt(mime) {
 	return { ext: 'mp3', type: 'audio/mpeg' };
 }
 
-/** 用外部 OpenAI 相容的 /audio/transcriptions 轉錄 */
+/** 用外部 OpenAI 相容的 /audio/transcriptions 转录 */
 async function transcribeExternal(settings, base64, mime) {
 	const base = String(settings.asrBaseURL || 'https://api.openai.com/v1').replace(/\/+$/, '');
 	const bytes = base64ToBytes(base64);
@@ -377,7 +377,7 @@ async function transcribeExternal(settings, base64, mime) {
 	return String(raw || '').trim();
 }
 
-/** 轉錄：有外部 ASR key 就用外部，否則用 Workers AI Whisper */
+/** 转录：有外部 ASR key 就用外部，否则用 Workers AI Whisper */
 async function transcribeAudio(settings, base64, mime) {
 	if (settings.asrApiKey) return transcribeExternal(settings, base64, mime);
 	if (!currentAI) return '';
@@ -387,7 +387,7 @@ async function transcribeAudio(settings, base64, mime) {
 	return String(text || '').trim();
 }
 
-/** 把請求裡的 audio / audios 參數正規化成 base64（支援 data URL 與 http 網址） */
+/** 把请求里的 audio / audios 参数正规化成 base64（支援 data URL 与 http 网址） */
 async function resolveAudioParam(input) {
 	let list = input;
 	if (typeof list === 'string') {
@@ -417,7 +417,7 @@ async function resolveAudioParam(input) {
 	return (await fetchAudioBase64(url)) || null;
 }
 
-/** 沒有 audio 參數時，從題目文字裡的音頻網址補救並轉錄 */
+/** 没有 audio 参数时，从题目文字里的音频网址补救并转录 */
 async function resolveTranscriptFromText(settings, q) {
 	if (settings.audioEnabled === false) return '';
 	if (q.transcript) return q.transcript;
@@ -484,7 +484,7 @@ function parseParams(request, url, rawBody) {
 	return { params: out, contentType };
 }
 
-/* ----------------------------- 設定 ----------------------------- */
+/* ----------------------------- 设定 ----------------------------- */
 
 function defaultSettings(env) {
 	return {
@@ -505,16 +505,16 @@ function defaultSettings(env) {
 		voting: false,
 		votingModels: ['@cf/qwen/qwen3.8-27b', '@cf/meta/llama-3.3-70b-instruct-fp8-fast', '@cf/mistralai/mistral-small-3.1-24b-instruct'],
 		cache: true,
-		// 填空題專用模型（留空＝沿用主模型）；思考型模型容易截斷，建議填非思考模型
+		// 填空题专用模型（留空＝沿用主模型）；思考型模型容易截断，建议填非思考模型
 		completionModel: env.COMPLETION_MODEL || '',
-		// 聽力題：抓音頻 → Whisper 轉錄 → 當文字作答
+		// 听力题：抓音频 → Whisper 转录 → 当文字作答
 		audioEnabled: true,
 		transcribeModel: env.CF_TRANSCRIBE_MODEL || '@cf/openai/whisper-large-v3-turbo',
-		// 外部語音轉錄（OpenAI 相容 /audio/transcriptions）；設定後優先使用
+		// 外部语音转录（OpenAI 相容 /audio/transcriptions）；设定后优先使用
 		asrBaseURL: env.ASR_BASE_URL || '',
 		asrApiKey: env.ASR_API_KEY || '',
 		asrModel: env.ASR_MODEL || 'whisper-1',
-		// 圖片題：把 OCS 傳來的圖片交給視覺模型
+		// 图片题：把 OCS 传来的图片交给视觉模型
 		visionEnabled: true,
 		visionModel: env.CF_VISION_MODEL || '@cf/meta/llama-4-scout-17b-16e-instruct',
 		extVisionModel: env.AI_VISION_MODEL || '',
@@ -552,7 +552,7 @@ async function saveSettings(env, patch) {
 	return next;
 }
 
-/** 沒有 KV 綁定時，用 Cache API 暫存設定（單文件上傳即可用，冷啟動後可能失效） */
+/** 没有 KV 绑定时，用 Cache API 暂存设定（单文件上传即可用，冷启动后可能失效） */
 const SETTINGS_CACHE_KEY = new Request('https://cache.internal/settings-v1');
 
 async function cacheGetSettings() {
@@ -572,7 +572,7 @@ async function cachePutSettings(value) {
 	} catch {}
 }
 
-/** 設定指紋：換模型 / 換提示詞 / 改參數 -> 快取自動失效 */
+/** 设定指纹：换模型 / 换提示词 / 改参数 -> 快取自动失效 */
 function settingsSignature(s) {
 	return hash(
 		[
@@ -592,9 +592,9 @@ function settingsSignature(s) {
 	);
 }
 
-/* ----------------------------- 提示詞 ----------------------------- */
+/* ----------------------------- 提示词 ----------------------------- */
 
-/** 數一數題目裡有幾個空（___ / （ ） / ( ) / [ ] / 【 】） */
+/** 数一数题目里有几个空（___ / （ ） / ( ) / [ ] / 【 】） */
 function countBlanks(text) {
 	const s = String(text || '');
 	let n = 0;
@@ -604,14 +604,14 @@ function countBlanks(text) {
 	return n;
 }
 
-/** 填空答案清理：去引號、去尾標點、用 # 連接多個空 */
+/** 填空答案清理：去引号、去尾标点、用 # 连接多个空 */
 function cleanCompletionText(text) {
 	return String(text || '')
 		.split(/\s*(?:#|\r?\n|；|;)\s*/)
 		.map((part) =>
 			part
 				.trim()
-				// 去掉「1. 」「(2)」「③」這類編號
+				// 去掉「1. 」「(2)」「③」这类编号
 				.replace(/^[（(]?\d{1,2}[)）.、:：]\s*/, '')
 				.replace(/^[①-⑳]\s*/, '')
 				.replace(/^[\s"'“”「」『』]+/, '')
@@ -640,20 +640,20 @@ function buildMessages(settings, { title, type, options, force, images, transcri
 		.split('{{options}}')
 		.join(lines.join('\n'));
 
-	// 填空題：按空數要求逐個給答案，並避免連字號／引號等格式問題
+	// 填空题：按空数要求逐个给答案，并避免连字号／引号等格式问题
 	if (type === 'completion') {
 		const blanks = countBlanks(title);
 		user += [
 			'',
 			blanks > 1
-				? '【多空填空】本題有 ' + blanks + ' 個空，請按題目順序給出剛好 ' + blanks + ' 個答案，全部放在同一行並用 # 分隔（例：答案1#答案2#答案3）。'
-				: '【填空】只寫答案本身。',
-			'每個空只寫答案本身：不要加連字號、引號、句號或多餘空格；英文片語用空格分隔（first aid，不要寫成 first-aid）。',
-			'不要用換行、不要編號（1. 2.）、不要加說明文字。'
+				? '【多空填空】本题有 ' + blanks + ' 个空，请按题目顺序给出刚好 ' + blanks + ' 个答案，全部放在同一行并用 # 分隔（例：答案1#答案2#答案3）。'
+				: '【填空】只写答案本身。',
+			'每个空只写答案本身：不要加连字号、引号、句号或多余空格；英文片语用空格分隔（first aid，不要写成 first-aid）。',
+			'不要用换行、不要编号（1. 2.）、不要加说明文字。'
 		].join('\n');
 	}
 
-	// 強制作答：用於模型第一次交白卷時的補救
+	// 强制作答：用于模型第一次交白卷时的补救
 	if (force) {
 		user += [
 			'',
@@ -664,14 +664,14 @@ function buildMessages(settings, { title, type, options, force, images, transcri
 	}
 
 	if (transcript) {
-		user += ['', '【聽力題】以下是音頻的自動轉錄內容，請根據它作答（可能有少量錯字）：', transcript].join('\n');
+		user += ['', '【听力题】以下是音频的自动转录内容，请根据它作答（可能有少量错字）：', transcript].join('\n');
 	}
 
 	const imgs = Array.isArray(images) ? images.filter(Boolean) : [];
 	if (imgs.length) {
-		user += ['', '【圖片題】本題附有 ' + imgs.length + ' 張圖片，請先仔細看圖再作答；若圖片內容與文字描述不一致，以圖片為準。'].join('\n');
+		user += ['', '【图片题】本题附有 ' + imgs.length + ' 张图片，请先仔细看图再作答；若图片内容与文字描述不一致，以图片为准。'].join('\n');
 		if (type === 'completion') {
-			user += ['', '圖片通常是課文對話（Sally/Leo 之類），請先默讀圖中的英文句子，再逐個空填入合適的英文單詞或短語。'].join('\n');
+			user += ['', '图片通常是课文对话（Sally/Leo 之类），请先默读图中的英文句子，再逐个空填入合适的英文单词或短语。'].join('\n');
 		}
 	}
 
@@ -688,7 +688,7 @@ function buildMessages(settings, { title, type, options, force, images, transcri
 	];
 }
 
-/* ----------------------------- 模型調用 ----------------------------- */
+/* ----------------------------- 模型调用 ----------------------------- */
 
 function mockAnswer(type) {
 	if (type === 'multiple') return { letters: ['A', 'C'], text: '', reason: 'mock 多选' };
@@ -732,19 +732,19 @@ async function runWorkersAI(settings, q, model) {
 	const parsed = extractJson(typeof content === 'string' ? content : JSON.stringify(content));
 	if (!parsed) {
 		const head = String(content).replace(/\s+/g, ' ').slice(0, 100);
-		throw new Error('模型沒有回傳 JSON（多半是思考過程太長被截斷）：' + head);
+		throw new Error('模型没有回传 JSON（多半是思考过程太长被截断）：' + head);
 	}
 	return parsed;
 }
 
-// 由 handle() 注入當前請求的 env（Workers AI binding）
+// 由 handle() 注入当前请求的 env（Workers AI binding）
 let currentAI = null;
 function env_AI() {
 	if (!currentAI) throw new Error('Workers AI 未绑定');
 	return currentAI;
 }
 
-/** 從各種模型回應格式取出純文字 */
+/** 从各种模型回应格式取出纯文字 */
 function contentOf(res) {
 	const c =
 		typeof res === 'string'
@@ -753,7 +753,7 @@ function contentOf(res) {
 	return typeof c === 'string' ? c : c == null ? '' : JSON.stringify(c);
 }
 
-/** 自由對話（不要求 JSON），用於生成提示詞建議 */
+/** 自由对话（不要求 JSON），用于生成提示词建议 */
 async function askRaw(settings, messages, { maxTokens = 700, temperature = 0.3 } = {}) {
 	if (settings.provider === 'external' && settings.apiKey) {
 		const baseURL = String(settings.baseURL || 'https://api.deepseek.com').replace(/\/+$/, '');
@@ -813,7 +813,7 @@ async function runExternalAI(settings, q, opts = {}) {
 	const message = choice?.message;
 	const content = message?.content || message?.reasoning_content || '';
 	const parsed = extractJson(content);
-	// 解析失敗（思考過程太長／被截斷）→ 加大預算重試一次
+	// 解析失败（思考过程太长／被截断）→ 加大预算重试一次
 	if (!parsed && !opts.retried) {
 		const bigger = Math.min(4096, Math.max(maxTokens * 3, 1536));
 		return runExternalAI(settings, q, { maxTokens: bigger, retried: true });
@@ -855,14 +855,14 @@ async function askVoting(settings, q) {
 async function askAI(settings, q) {
 	const hasImages = Array.isArray(q.images) && q.images.length > 0;
 
-	// 控制台關掉「圖片題」時，忽略圖片，只按文字作答
+	// 控制台关掉「图片题」时，忽略图片，只按文字作答
 	if (hasImages && settings.visionEnabled === false) q = { ...q, images: [] };
 
 	const useExternal = settings.provider === 'external' && settings.apiKey;
 	if (useExternal) {
 		const opts = {};
 		if (Array.isArray(q.images) && q.images.length && settings.extVisionModel) opts.model = settings.extVisionModel;
-		// 填空題／圖片題輸出較長，思考型模型容易把 token 用光 → 至少給 1024
+		// 填空题／图片题输出较长，思考型模型容易把 token 用光 → 至少给 1024
 		if (q.type === 'completion' || (Array.isArray(q.images) && q.images.length)) {
 			opts.maxTokens = Math.max(Number(settings.maxTokens || 512), 1024);
 		}
@@ -870,13 +870,13 @@ async function askAI(settings, q) {
 		return runExternalAI(settings, q, opts);
 	}
 
-	// 多模型投票優先（並行，多數決）
+	// 多模型投票优先（并行，多数决）
 	if (settings.voting) {
 		try {
 			const voted = await askVoting(settings, q);
 			if (voted) return voted;
 		} catch {
-			// 投票失敗就退回單模型
+			// 投票失败就退回单模型
 		}
 	}
 
@@ -890,7 +890,7 @@ async function askAI(settings, q) {
 
 	if (!settings.consensus) return primary;
 
-	// 選擇性二次確認：多選或置信度低於門檻
+	// 选择性二次确认：多选或置信度低于门槛
 	const conf = Number(primary?.confidence);
 	const low = Number.isFinite(conf) && conf < Number(settings.consensusThreshold ?? 0.75);
 	if (!(q.type === 'multiple' || low)) return primary;
@@ -908,7 +908,7 @@ async function askAI(settings, q) {
 	}
 }
 
-/** 補救：明確要求「必須給出一個答案」再問一次 */
+/** 补救：明确要求「必须给出一个答案」再问一次 */
 async function askForced(settings, q) {
 	const s = { ...settings, voting: false, consensus: false };
 	const fq = { ...q, force: true };
@@ -922,7 +922,7 @@ async function askForced(settings, q) {
 	}
 }
 
-/* ----------------------------- 答案歸一化 ----------------------------- */
+/* ----------------------------- 答案归一化 ----------------------------- */
 
 function normalizeAnswer(parsed, { type, options }, answerFormat) {
 	const { map, lettered } = parseOptions(options);
@@ -942,10 +942,10 @@ function normalizeAnswer(parsed, { type, options }, answerFormat) {
 		return letters.map((l) => map[l]).filter(Boolean).join('#');
 	}
 
-	// 判斷題：
-	//  - 選項帶 A/B 字母 → 回字母（OCS 按序號對應最穩）
-	//  - 選項沒有字母（只有「正確/錯誤」）→ 回文字
-	//  - 完全沒選項 → A=正确 / B=错误 兜底
+	// 判断题：
+	//  - 选项带 A/B 字母 → 回字母（OCS 按序号对应最稳）
+	//  - 选项没有字母（只有「正确/错误」）→ 回文字
+	//  - 完全没选项 → A=正确 / B=错误 兜底
 	if (type === 'judgement') {
 		// 显式要求文字（answerFormat=text）时优先回文字
 		if (answerFormat !== 'text' && lettered && letters.length) return letters.join('#');
@@ -967,7 +967,7 @@ function normalizeAnswer(parsed, { type, options }, answerFormat) {
 	return letters.join('#');
 }
 
-/* --------------------------- 答題記錄 / 錯題本 --------------------------- */
+/* --------------------------- 答题记录 / 错题本 --------------------------- */
 
 const LOG_KEY = 'log';
 const LOG_LIMIT = 300;
@@ -1187,7 +1187,7 @@ function computeStats(entries) {
 	};
 }
 
-/** 正規化文字：去空白與常見標點，用於跨「選項順序不同」的比對 */
+/** 正规化文字：去空白与常见标点，用于跨「选项顺序不同」的比对 */
 function normText(s) {
 	return String(s || '')
 		.toLowerCase()
@@ -1195,7 +1195,7 @@ function normText(s) {
 		.replace(/[。．.，,、；;：:！!？?"'“”‘’（）()【】[\]]/g, '');
 }
 
-/** 字符二元組相似度（Dice），用於「文字略有差異」的模糊比對 */
+/** 字符二元组相似度（Dice），用于「文字略有差异」的模糊比对 */
 function bigrams(s) {
 	const set = new Set();
 	if (!s) return set;
@@ -1215,7 +1215,7 @@ function dice(a, b) {
 	return (2 * inter) / (A.size + B.size);
 }
 
-/** 類似程度：完全相同 1；互相包含 ≥0.85；其餘用 Dice */
+/** 类似程度：完全相同 1；互相包含 ≥0.85；其余用 Dice */
 function similarity(a, b) {
 	const x = normText(a);
 	const y = normText(b);
@@ -1225,7 +1225,7 @@ function similarity(a, b) {
 	return dice(x, y);
 }
 
-/** 在當前選項裡找最像「答案文字」的那個，回傳字母與分數 */
+/** 在当前选项里找最像「答案文字」的那个，回传字母与分数 */
 function bestMatch(options, text, threshold = 0.6) {
 	const { map } = parseOptions(options);
 	const target = normText(text);
@@ -1238,7 +1238,7 @@ function bestMatch(options, text, threshold = 0.6) {
 	return best.score >= threshold ? best : { letter: '', score: best.score };
 }
 
-/** 兩組選項的覆蓋率：判斷「是不是同一題的同一批選項（可能換位/微調措辭）」 */
+/** 两组选项的覆盖率：判断「是不是同一题的同一批选项（可能换位/微调措辞）」 */
 function optionOverlap(stored = [], current = [], threshold = 0.6) {
 	if (!stored.length || !current.length) return 0;
 	let hit = 0;
@@ -1248,18 +1248,18 @@ function optionOverlap(stored = [], current = [], threshold = 0.6) {
 	return hit / Math.max(stored.length, current.length);
 }
 
-/** 選項原始文字（去字母前綴） */
+/** 选项原始文字（去字母前缀） */
 function optionTextList(options) {
 	const { lines } = parseOptions(options);
 	return lines.map((l) => l.replace(/^[A-Za-z]\s*[.、．:：)）]\s*/, '').trim());
 }
 
-/** 用「答案文字」在當前選項裡找回對應字母（順序變了、措辭小改也能對上） */
+/** 用「答案文字」在当前选项里找回对应字母（顺序变了、措辞小改也能对上） */
 function letterForText(options, text) {
 	return bestMatch(options, text)?.letter || '';
 }
 
-/** 把答案字串轉成「選項文字」陣列（快取存語意，不存會隨順序改變的字母） */
+/** 把答案字串转成「选项文字」阵列（快取存语意，不存会随顺序改变的字母） */
 function answerTexts(answer, q, answerFormat) {
 	if (q.type === 'completion') return [String(answer)];
 	if (answerFormat === 'text') return String(answer).split('#').filter(Boolean);
@@ -1277,8 +1277,8 @@ async function answerOne(settings, q, { useCache, cache, ctx }) {
 	const rawTitle = q.rawTitle ?? title;
 	const sig = settingsSignature(settings);
 	const format = settings.answerFormat || 'letter';
-	// v6：快取鍵只用「題目 + 題型 + 設定指紋」，選項換位/微調措辭都能命中；
-	//     命中後再用「選項覆蓋率 + 文字相似度」校驗，避免不同題目撞鍵。
+	// v6：快取键只用「题目 + 题型 + 设定指纹」，选项换位/微调措辞都能命中；
+	//     命中后再用「选项覆盖率 + 文字相似度」校验，避免不同题目撞键。
 	const cacheKey = new Request(`https://cache.internal/answer/v8/${hash([normText(title), type, sig].join('|'))}`, { method: 'GET' });
 
 	const hasImages = Array.isArray(q.images) && q.images.length > 0;
@@ -1306,7 +1306,7 @@ async function answerOne(settings, q, { useCache, cache, ctx }) {
 						return { code: 1, question: rawTitle, answer: letters.join('#'), cached: true };
 					}
 				}
-				// 對不上（換了題目或選項差太多）→ 當作沒命中，重新作答
+				// 对不上（换了题目或选项差太多）→ 当作没命中，重新作答
 			}
 		}
 	}
@@ -1322,9 +1322,9 @@ async function answerOne(settings, q, { useCache, cache, ctx }) {
 	}
 
 	let answer = parsed ? normalizeAnswer(parsed, q, format) : '';
-	let note = aiError ? '（模型輸出異常：' + aiError.slice(0, 120) + '）' : '';
+	let note = aiError ? '（模型输出异常：' + aiError.slice(0, 120) + '）' : '';
 
-	// 模型交白卷（letters/text 都空）→ 強制再問一次
+	// 模型交白卷（letters/text 都空）→ 强制再问一次
 	if (!answer) {
 		const retry = await askForced(settings, q);
 		if (retry) {
@@ -1333,7 +1333,7 @@ async function answerOne(settings, q, { useCache, cache, ctx }) {
 		}
 	}
 
-	// 仍然沒有答案：有選項就給一個保底答案，絕不空手而回
+	// 仍然没有答案：有选项就给一个保底答案，绝不空手而回
 	if (!answer) {
 		const letters = Object.keys(parseOptions(options).map);
 		if (letters.length) {
@@ -1347,7 +1347,7 @@ async function answerOne(settings, q, { useCache, cache, ctx }) {
 	}
 
 	if (!answer) {
-		return { code: 0, msg: aiError ? 'AI 無法作答：' + aiError.slice(0, 120) : 'AI 返回空答案' };
+		return { code: 0, msg: aiError ? 'AI 无法作答：' + aiError.slice(0, 120) : 'AI 返回空答案' };
 	}
 
 	if (useCache && settings.cache && cache && ctx?.waitUntil && !hasImages && !hasTranscript) {
@@ -1367,7 +1367,7 @@ async function answerOne(settings, q, { useCache, cache, ctx }) {
 	};
 }
 
-/** 定時任務：按「保留天數」清理答題記錄（每天只寫 1 次，幾乎不佔配額） */
+/** 定时任务：按「保留天数」清理答题记录（每天只写 1 次，几乎不占配额） */
 async function scheduledCleanup(env) {
 	if (!env.OCS_SETTINGS) return;
 	try {
@@ -1409,7 +1409,7 @@ async function handle(request, env, ctx) {
 
 	if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
 
-	/* ---------- 設定台頁面 ---------- */
+	/* ---------- 设定台页面 ---------- */
 	if (request.method === 'GET' && (url.pathname === '/' || url.pathname === '/admin')) {
 		const token = url.searchParams.get('token') || '';
 		const page = ADMIN_HTML.replace('__TOKEN__', token).replace('__MODELS__', JSON.stringify(MODEL_OPTIONS));
@@ -1418,7 +1418,7 @@ async function handle(request, env, ctx) {
 		});
 	}
 
-	/* ---------- 設定 API ---------- */
+	/* ---------- 设定 API ---------- */
 	if (url.pathname === '/api/settings') {
 		if (!isAuthed(request, url, env)) return json({ code: 0, msg: 'token 无效' }, 401, cors);
 		const settings = await loadSettings(env);
@@ -1441,7 +1441,7 @@ async function handle(request, env, ctx) {
 		const settings = await loadSettings(env);
 		let title = cleanTitle(body.title);
 		const testImages = normalizeImages(body.images);
-		if (!title && testImages.length) title = '【圖片題】請看圖作答';
+		if (!title && testImages.length) title = '【图片题】请看图作答';
 		if (!title) return json({ code: 0, msg: '题目为空' }, 200, cors);
 		const q = {
 			title,
@@ -1490,7 +1490,7 @@ async function handle(request, env, ctx) {
 		}
 	}
 
-	/* ---------- 答題記錄 / 錯題本 ---------- */
+	/* ---------- 答题记录 / 错题本 ---------- */
 	if (url.pathname === '/api/log') {
 		if (!isAuthed(request, url, env)) return json({ code: 0, msg: 'token 无效' }, 401, cors);
 		const limit = Math.min(Number(url.searchParams.get('limit') || 200), LOG_LIMIT);
@@ -1620,7 +1620,7 @@ async function handle(request, env, ctx) {
 		return json({ code: 1, removed, what }, 200, cors);
 	}
 
-	/* ---------- Workers AI 額度 ---------- */
+	/* ---------- Workers AI 额度 ---------- */
 	if (url.pathname === '/api/ai/usage') {
 		if (!isAuthed(request, url, env)) return json({ code: 0, msg: 'token 无效' }, 401, cors);
 		const settings = await loadSettings(env);
@@ -1665,7 +1665,7 @@ async function handle(request, env, ctx) {
 		return json(stats, 200, cors);
 	}
 
-	/* ---------- 健康 / 診斷 ---------- */
+	/* ---------- 健康 / 诊断 ---------- */
 	if (url.pathname === '/health') {
 		const s = await loadSettings(env);
 		return json(
@@ -1684,7 +1684,7 @@ async function handle(request, env, ctx) {
 	}
 
 	if (url.pathname === '/last') {
-		// 優先讀 Cache（不消耗 KV 讀寫配額），再兜底讀 KV 舊資料
+		// 优先读 Cache（不消耗 KV 读写配额），再兜底读 KV 旧资料
 		if (cache) {
 			const hit = await cache.match(new Request('https://cache.internal/last-request')).catch(() => null);
 			if (hit) {
@@ -1709,7 +1709,7 @@ async function handle(request, env, ctx) {
 		});
 	}
 
-	/* ---------- 搜題 ---------- */
+	/* ---------- 搜题 ---------- */
 	const pathTokenMatch = url.pathname.match(/^\/api\/([^/]+)\/search$/);
 	const isSearchPath = url.pathname === '/search' || Boolean(pathTokenMatch);
 	if (!isSearchPath) return json({ code: 0, msg: 'Not Found' }, 404, cors);
@@ -1717,8 +1717,8 @@ async function handle(request, env, ctx) {
 	const rawBody = await request.text();
 	const { params } = parseParams(request, url, rawBody);
 
-	// 只記錄「真正的題目請求」：HEAD/空 GET 是連接測試，會蓋掉上一題的紀錄
-	// 說明：KV 免費額度每天只有 1000 次寫入，這裡若寫 KV 會直接吃掉一半配額
+	// 只记录「真正的题目请求」：HEAD/空 GET 是连接测试，会盖掉上一题的纪录
+	// 说明：KV 免费额度每天只有 1000 次写入，这里若写 KV 会直接吃掉一半配额
 	if (request.method !== 'HEAD' && (rawBody || params.title || params.question || params.q)) {
 		const snapshot = JSON.stringify({
 			ts: Date.now(),
@@ -1771,8 +1771,8 @@ async function handle(request, env, ctx) {
 	let title = cleanTitle(rawTitle);
 	const rawImages = normalizeImages(params.images ?? params.image ?? params.pics);
 	if (!title && rawImages.length) {
-		// 只有圖片的題目：OCS 可能會送空 title，這裡照樣作答
-		title = '【圖片題】請看圖作答';
+		// 只有图片的题目：OCS 可能会送空 title，这里照样作答
+		title = '【图片题】请看图作答';
 	}
 	if (!title) return json({ code: 0, msg: '题目为空：没收到 title 参数' }, 200, cors);
 
@@ -1814,7 +1814,7 @@ async function handle(request, env, ctx) {
 	try {
 		const res = await answerOne(settings, q, { useCache: true, cache, ctx });
 
-		// 新算出的答案才寫入錯題本（快取命中不重複記）；可在控制台關閉以節省 KV 寫入配額
+		// 新算出的答案才写入错题本（快取命中不重复记）；可在控制台关闭以节省 KV 写入配额
 		if (res.code === 1 && !res.cached && settings.logEnabled !== false) {
 			const entry = {
 				id: hash(title + '|' + Date.now() + '|' + Math.random()).slice(0, 12),
