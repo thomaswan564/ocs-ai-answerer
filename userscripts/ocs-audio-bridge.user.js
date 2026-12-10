@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OCS 音頻橋接（多平台）
 // @namespace    https://thomaswan.uk/
-// @version      3.3.0
+// @version      3.4.0
 // @description  為 OCS 網課助手而寫：把音頻網址補進題目文字（聽力題），並在「只有圖片、沒有文字」的題目補上佔位文字，避免 OCS 報「題目為空」。
 // @author       Thomas Wan
 // @match        *://*.chaoxing.com/*
@@ -31,7 +31,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '3.3.0';
+  const VERSION = '3.4.0';
 
   /* ---------------- 平台定義 ---------------- */
 
@@ -106,6 +106,35 @@
   };
 
   const MARK = 'data-ocs-audio';
+
+  /* ---------- 智慧樹純圖片題：強制往 <p> 塞字 ---------- */
+  function forceStemText() {
+    if (!/(^|\.)zhihuishu\.com$/i.test(location.hostname)) return;
+    document.querySelectorAll('.centent-pre pre.preStyle p').forEach((p) => {
+      if (p.getAttribute('data-ocs-forced')) return;
+      if ((p.textContent || '').replace(/\s+/g, '').length > 1) return;
+      const img = p.querySelector('img[src]');
+      if (!img) return;
+
+      const qc = p.closest('.questionContent');
+      const opts = qc ? [...qc.querySelectorAll('.radio-view > li')].slice(0, 8).map((li) => {
+        const letter = (li.querySelector('.letterSort')?.textContent || '').trim().replace('.', '');
+        const src = li.querySelector('.stem img[src], .preStyle img[src]')?.src || '';
+        const txt = (li.querySelector('.stem')?.textContent || '').trim();
+        return src ? '選項 ' + letter + ' 圖片 ' + src : txt ? '選項 ' + letter + ' ' + txt : '';
+      }) : [];
+
+      const parts = ['【圖片題】請看圖作答 題幹圖片1 ' + img.src];
+      opts.filter(Boolean).forEach((x) => parts.push(x));
+      p.appendChild(document.createTextNode(' ' + parts.join(' ') + ' '));
+      p.setAttribute('data-ocs-forced', '1');
+      console.log('[音頻橋接] 已強制寫入題乾文字', img.src.slice(0, 80));
+    });
+  }
+
+  setInterval(forceStemText, 1000);
+  window.addEventListener('DOMContentLoaded', forceStemText);
+
   const MARK_IMG = 'data-ocs-image-title';
   const IMAGE_TITLE_FALLBACK = '【圖片題】請看圖作答';
   const AUDIO_RE = /^https?:\/\/[^\s"'<>]+?\.(?:mp3|m4a|wav|ogg|flac|aac|opus)(?:\?[^\s"'<>]*)?$/i;
