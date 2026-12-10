@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OCS 音频桥接（多平台）
 // @namespace    https://thomaswan.uk/
-// @version      3.8.0
+// @version      3.9.0
 // @description  为 OCS 网课助手而写：把音频网址补进题目文字（听力题），并在「只有图片、没有文字」的题目补上占位文字，避免 OCS 报「题目为空」。
 // @author       Thomas Wan
 // @match        *://*.chaoxing.com/*
@@ -31,7 +31,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '3.8.0';
+  const VERSION = '3.9.0';
 
   /* ---------------- 平台定义 ---------------- */
 
@@ -117,7 +117,7 @@
       hosts.forEach((host) => {
         if (host.getAttribute('data-ocs-forced')) return;
         if ((host.textContent || '').replace(/\s+/g, '').length > 1) return;
-        host.appendChild(document.createTextNode('？'));
+        host.appendChild(document.createTextNode('.'));
         host.setAttribute('data-ocs-forced', '1');
         console.log('[音频桥接] 已强制写入题干文字', host.className || host.tagName);
       });
@@ -128,7 +128,7 @@
       if (ul.getAttribute('data-ocs-forced-input')) return;
       if ((ul.textContent || '').replace(/\s+/g, '').length > 2) return;
       const input = ul.querySelector('input[type="text"]');
-      if (input && !input.value) input.value = '？';
+      if (input && !input.value) input.value = '.';
       ul.setAttribute('data-ocs-forced-input', '1');
     });
   }
