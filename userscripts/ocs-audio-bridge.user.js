@@ -1,8 +1,8 @@
 // ==UserScript==
-// @name         OCS 音頻橋接（多平台）
+// @name         OCS 音频桥接（多平台）
 // @namespace    https://thomaswan.uk/
 // @version      3.6.0
-// @description  為 OCS 網課助手而寫：把音頻網址補進題目文字（聽力題），並在「只有圖片、沒有文字」的題目補上佔位文字，避免 OCS 報「題目為空」。
+// @description  为 OCS 網課助手而寫：把音频網址補進题目文字（聽力题），並在「只有图片、沒有文字」的题目補上佔位文字，避免 OCS 報「题目为空」。
 // @author       Thomas Wan
 // @match        *://*.chaoxing.com/*
 // @match        *://*.xuexitong.com/*
@@ -18,14 +18,14 @@
 // ==/UserScript==
 
 /**
- * OCS 的題庫接口沒有 audio 欄位（只有 title / options / type / images），
- * 所以聽力題的音頻永遠傳不到題庫。這支腳本負責把音頻網址「補」進題目文字。
+ * OCS 的题庫接口沒有 audio 欄位（只有 title / options / type / images），
+ * 所以聽力题的音频永遠傳不到题庫。这支腳本負責把音频網址「補」進题目文字。
  *
  * 多平台策略：
- *   1. 先認平台（hostname），用該平台的題目容器選擇器
- *   2. 認不出就用通用選擇器 + 文字特徵（含 ___ 或 （ ）的區塊）
- *   3. 音頻來源：<audio> / <source> / data-* 屬性 / XHR 與 fetch 攔截 / 同源 iframe
- *   4. 右下角徽章顯示狀態，點一下或 Alt+A 可手動注入
+ *   1. 先认平台（hostname），用该平台的题目容器選擇器
+ *   2. 认不出就用通用選擇器 + 文字特徵（含 ___ 或 （ ）的區塊）
+ *   3. 音频来源：<audio> / <source> / data-* 屬性 / XHR 与 fetch 攔截 / 同源 iframe
+ *   4. 右下角徽章显示狀態，点一下或 Alt+A 可手动注入
  */
 
 (function () {
@@ -52,7 +52,7 @@
       id: 'zhihuishu',
       name: '智慧樹',
       test: /(^|\.)zhihuishu\.com$/i,
-      // 與 OCS zhs.ts 的 titleTransform 完全一致：
+      // 与 OCS zhs.ts 的 titleTransform 完全一致：
       //   '.subject_describe > div, .smallStem_describe > div:nth-child(2)'
       selectors: [
         '.subject_describe > div',
@@ -60,7 +60,7 @@
         '.subject_describe',
         '.smallStem_describe',
         '.topic_title',
-        // 智慧樹新版考試／複習介面（reviewTestOrExam / ET-content）
+        // 智慧樹新版考试／複習介面（reviewTestOrExam / ET-content）
         '.ETC-left .subject_describe',
         '.ETC-left .question-title',
         '.ETC-left .stem',
@@ -98,16 +98,16 @@
   const platform = PLATFORMS.find((p) => p.test.test(location.hostname)) || PLATFORMS[PLATFORMS.length - 1];
 
   const CONFIG = {
-    label: '音頻',
+    label: '音频',
     hidden: true,
     debug: true,
-    // 額外的通用選擇器（會排在平台選擇器之後）
+    // 額外的通用選擇器（会排在平台選擇器之后）
     extraSelectors: ['.subject_describe', '.topic_title', '.question-title', '.stem', '.problem-statement']
   };
 
   const MARK = 'data-ocs-audio';
 
-  /* ---------- 智慧樹純圖片題：強制往 <p> 塞字 ---------- */
+  /* ---------- 智慧樹純图片题：強制往 <p> 塞字 ---------- */
   function forceStemText() {
     if (!/(^|\.)zhihuishu\.com$/i.test(location.hostname)) return;
     document.querySelectorAll('.centent-pre pre.preStyle p').forEach((p) => {
@@ -121,13 +121,13 @@
         const letter = (li.querySelector('.letterSort')?.textContent || '').trim().replace('.', '');
         const src = li.querySelector('.stem img[src], .preStyle img[src]')?.src || '';
         const txt = (li.querySelector('.stem')?.textContent || '').trim();
-        return src ? '選項 ' + letter + ' 圖片 ' + src : txt ? '選項 ' + letter + ' ' + txt : '';
+        return src ? '选项 ' + letter + ' 图片 ' + src : txt ? '选项 ' + letter + ' ' + txt : '';
       }) : [];
 
       // 最小改动：只塞「请看」两个字，OCS 就会正常读取并作答
       p.appendChild(document.createTextNode('请看'));
       p.setAttribute('data-ocs-forced', '1');
-      console.log('[音頻橋接] 已強制寫入題乾文字', img.src.slice(0, 80));
+      console.log('[音频桥接] 已強制寫入题乾文字', img.src.slice(0, 80));
     });
   }
 
@@ -135,12 +135,12 @@
   window.addEventListener('DOMContentLoaded', forceStemText);
 
   const MARK_IMG = 'data-ocs-image-title';
-  const IMAGE_TITLE_FALLBACK = '【圖片題】請看圖作答';
+  const IMAGE_TITLE_FALLBACK = '【图片题】请看图作答';
   const AUDIO_RE = /^https?:\/\/[^\s"'<>]+?\.(?:mp3|m4a|wav|ogg|flac|aac|opus)(?:\?[^\s"'<>]*)?$/i;
 
-  const log = (...a) => CONFIG.debug && console.log('%c[音頻橋接]', 'color:#0071e3', ...a);
+  const log = (...a) => CONFIG.debug && console.log('%c[音频桥接]', 'color:#0071e3', ...a);
 
-  const found = new Map(); // url -> 來源說明
+  const found = new Map(); // url -> 来源说明
   let injectedUrl = '';
   let injectedOn = null;
 
@@ -150,23 +150,23 @@
   badge.style.cssText =
     'position:fixed;right:12px;bottom:12px;z-index:2147483647;font:12px/1.5 -apple-system,"Segoe UI","PingFang TC",sans-serif;' +
     'background:rgba(0,0,0,.8);color:#fff;padding:6px 10px;border-radius:8px;cursor:pointer;user-select:none;box-shadow:0 4px 16px rgba(0,0,0,.3)';
-  badge.title = '點一下手動注入音頻網址（或按 Alt+A）';
+  badge.title = '点一下手动注入音频網址（或按 Alt+A）';
   badge.addEventListener('click', () => manualInject());
 
   function renderBadge() {
-    const state = injectedUrl ? '✅ 已注入' : found.size ? '⏳ 待注入' : '❌ 未找到音頻';
+    const state = injectedUrl ? '✅ 已注入' : found.size ? '⏳ 待注入' : '❌ 未找到音频';
     badge.textContent = platform.name + ' · ' + state + (found.size ? '（' + found.size + '）' : '');
     if (document.body && !badge.isConnected) document.body.appendChild(badge);
   }
 
-  /* ---------------- 收集音頻 ---------------- */
+  /* ---------------- 收集音频 ---------------- */
 
   function addUrl(u, from) {
     const url = String(u || '').trim();
     if (!AUDIO_RE.test(url)) return;
     if (found.has(url)) return;
     found.set(url, from || 'media');
-    log('發現音頻（' + (from || 'media') + '）', url);
+    log('发现音频（' + (from || 'media') + '）', url);
     renderBadge();
     schedule();
   }
@@ -189,13 +189,13 @@
   function scanIframes() {
     document.querySelectorAll('iframe').forEach((f) => {
       try {
-        const doc = f.contentDocument; // 跨域會 throw，直接略過
+        const doc = f.contentDocument; // 跨域会 throw，直接略过
         if (doc) scanRoot(doc, 'iframe');
       } catch {}
     });
   }
 
-  /* ---------------- 攔截網路請求 ---------------- */
+  /* ---------------- 攔截網路请求 ---------------- */
 
   const origOpen = XMLHttpRequest.prototype.open;
   XMLHttpRequest.prototype.open = function (method, url) {
@@ -216,7 +216,7 @@
     };
   }
 
-  /* ---------------- 找題目容器 ---------------- */
+  /* ---------------- 找题目容器 ---------------- */
 
   function isVisible(el) {
     const r = el.getBoundingClientRect();
@@ -240,7 +240,7 @@
     return cand.sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top)[0] || null;
   }
 
-  /* ---------------- 只有圖片、沒有文字 ---------------- */
+  /* ---------------- 只有图片、沒有文字 ---------------- */
 
   function questionImages(title) {
     const scope =
@@ -254,7 +254,7 @@
       });
   }
 
-  /** OCS 在 title 為空時會直接拋「題目為空」，這裡補一段隱形文字讓流程繼續 */
+  /** OCS 在 title 为空时会直接拋「题目为空」，这里補一段隱形文字讓流程繼續 */
   function ensureTitleText() {
     let title = findTitleElement();
     title = textTarget(title);
@@ -272,16 +272,16 @@
     span.textContent = ' ' + IMAGE_TITLE_FALLBACK + ' ';
     span.style.cssText = 'font-size:0;line-height:0;color:transparent;opacity:0;';
     title.appendChild(span);
-    log('題目只有圖片，已補上佔位文字');
+    log('题目只有图片，已補上佔位文字');
     return true;
   }
 
-  /* ---------------- 智慧樹新版考試介面 ---------------- */
+  /* ---------------- 智慧樹新版考试介面 ---------------- */
 
   /**
-   * 智慧樹新版考試介面（.questionContent / .ET-content）
-   * 做法：不新增節點，只把「看得見的」題目卡就地標成 .subject_describe，
-   *      並在同一節點內補一段圖片網址文字，避免 OCS 數到隱藏題目或多出題目。
+   * 智慧樹新版考试介面（.questionContent / .ET-content）
+   * 做法：不新增節點，只把「看得見的」题目卡就地标成 .subject_describe，
+   *      並在同一節點內補一段图片網址文字，避免 OCS 數到隱藏题目或多出题目。
    */
   function synthZhihuishuTitle() {
     if (!/(^|\.)zhihuishu\.com$/i.test(location.hostname)) return false;
@@ -296,7 +296,7 @@
       const stemText = (stem?.textContent || '').replace(/\s+/g, '');
       const nameText = (name?.textContent || '').replace(/\s+/g, '');
 
-      // 已有文字（文字＋圖片題）→ 不用處理
+      // 已有文字（文字＋图片题）→ 不用處理
       if (stemText.length > 1 || nameText.length > 1) return;
 
       const imgs = [...qc.querySelectorAll('.centent-pre img[src], .questionName img[src]')].map((i) => i.src);
@@ -306,11 +306,11 @@
         const letter = (li.querySelector('.letterSort')?.textContent || '').trim().replace('.', '');
         const src = li.querySelector('.stem img[src], .preStyle img[src]')?.src || '';
         const txt = (li.querySelector('.stem')?.textContent || '').trim();
-        return src ? '選項 ' + letter + ' 圖片 ' + src : txt ? '選項 ' + letter + ' ' + txt : '';
+        return src ? '选项 ' + letter + ' 图片 ' + src : txt ? '选项 ' + letter + ' ' + txt : '';
       });
 
-      const parts = ['【圖片題】請看圖作答'];
-      imgs.slice(0, 3).forEach((u, i) => parts.push('題幹圖片' + (i + 1) + ' ' + u));
+      const parts = ['【图片题】请看图作答'];
+      imgs.slice(0, 3).forEach((u, i) => parts.push('题干图片' + (i + 1) + ' ' + u));
       opts.filter(Boolean).forEach((p) => parts.push(p));
 
       // 直接插入文字節點（textContent / innerText 都一定能读到，不需要额外容器）
@@ -341,14 +341,14 @@
     });
     if (!stemImgs.length && !optItems.some((o) => o.src || o.text)) return false;
 
-    const parts = ['【圖片題】請看圖作答'];
-    stemImgs.slice(0, 3).forEach((u, i) => parts.push('題幹圖片' + (i + 1) + ' ' + u));
+    const parts = ['【图片题】请看图作答'];
+    stemImgs.slice(0, 3).forEach((u, i) => parts.push('题干图片' + (i + 1) + ' ' + u));
     optItems.forEach((o) => {
-      if (o.src) parts.push('選項 ' + (o.letter || '?') + ' 圖片 ' + o.src);
-      else if (o.text) parts.push('選項 ' + (o.letter || '?') + ' ' + o.text);
+      if (o.src) parts.push('选项 ' + (o.letter || '?') + ' 图片 ' + o.src);
+      else if (o.text) parts.push('选项 ' + (o.letter || '?') + ' ' + o.text);
     });
 
-    // body 全域副本：對應 document.querySelector('.subject_describe') 這種寫法
+    // body 全域副本：对应 document.querySelector('.subject_describe') 这种寫法
     if (!document.querySelector('body > .subject_describe[data-ocs-synth]')) {
       const gw = document.createElement('div');
       gw.className = 'subject_describe';
@@ -369,7 +369,7 @@
     wrap.appendChild(inner);
     qc.insertBefore(wrap, qc.firstChild);
 
-    // 再把同一段文字補進 .questionTitle（有些版本 OCS 讀的是這裡）
+    // 再把同一段文字補進 .questionTitle（有些版本 OCS 读的是这里）
     const qt = qc.querySelector('.questionTitle');
     if (qt && !qt.querySelector('[data-ocs-synth-title]')) {
       const tip = document.createElement('span');
@@ -384,8 +384,8 @@
 
   /* ---------------- 注入 ---------------- */
 
-  /** 有些平台 OCS 只讀「子 div」的文字（例如智慧樹 .subject_describe > div），
-   *  這時要把內容塞進那個子 div，而不是父容器。 */
+  /** 有些平台 OCS 只读「子 div」的文字（例如智慧樹 .subject_describe > div），
+   *  这时要把內容塞進那个子 div，而不是父容器。 */
   function textTarget(el) {
     if (!el) return null;
     const firstDiv = el.querySelector(':scope > div');
@@ -399,7 +399,7 @@
     let title = findTitleElement();
     title = textTarget(title);
     if (!title) {
-      log('找不到題目容器');
+      log('找不到题目容器');
       renderBadge();
       return false;
     }
@@ -420,7 +420,7 @@
 
   function tryInject() {
     ensureTitleText();
-    // 換題（題目容器被換掉）→ 重新注入
+    // 換题（题目容器被換掉）→ 重新注入
     if (injectedUrl && injectedOn && (!injectedOn.isConnected || !document.querySelector('[' + MARK + ']'))) {
       injectedUrl = '';
       injectedOn = null;
@@ -434,7 +434,7 @@
     return inject([...found.keys()][0]);
   }
 
-  /** Alt+D：列出畫面上可能是題目的區塊，方便回報選擇器 */
+  /** Alt+D：列出畫面上可能是题目的區塊，方便回報選擇器 */
   function diagnose() {
     const rows = [];
     const all = [...document.querySelectorAll('div, section, article, p, li')].filter(isVisible);
@@ -456,20 +456,20 @@
       if (rows.length >= 12) break;
     }
     const html = rows
-      .map((r, i) => i + 1 + '. .' + (r.cls || '(無 class)') + (r.blank ? ' [有底線]' : '') + (r.img ? ' [有圖]' : '') + '\n   ' + r.txt)
+      .map((r, i) => i + 1 + '. .' + (r.cls || '(无 class)') + (r.blank ? ' [有底線]' : '') + (r.img ? ' [有图]' : '') + '\n   ' + r.txt)
       .join('\n\n');
-    alert('候選題目區塊（Alt+D）：\n\n' + (html || '找不到候選區塊'));
-    console.log('[音頻橋接] 候選區塊', rows);
+    alert('候選题目區塊（Alt+D）：\n\n' + (html || '找不到候選區塊'));
+    console.log('[音频桥接] 候選區塊', rows);
   }
 
-  /** Alt+S：傾印目前題目區塊的子層結構（tag.class + 文字開頭） */
+  /** Alt+S：傾印目前题目區塊的子層结構（tag.class + 文字开頭） */
   function dumpStructure() {
     const root =
       document.querySelector('.ETC-left') ||
       document.querySelector('.content-center') ||
       document.querySelector('.ET-content') ||
       findTitleElement();
-    if (!root) { alert('找不到題目區塊'); return; }
+    if (!root) { alert('找不到题目區塊'); return; }
     const lines = [];
     const walk = (el, depth) => {
       if (depth > 3 || lines.length > 40) return;
@@ -482,8 +482,8 @@
       });
     };
     walk(root, 0);
-    alert('題目區塊結構（Alt+S）：\n\n' + lines.join('\n'));
-    console.log('[音頻橋接] 結構', lines);
+    alert('题目區塊结構（Alt+S）：\n\n' + lines.join('\n'));
+    console.log('[音频桥接] 结構', lines);
   }
 
   function manualInject() {
@@ -492,14 +492,14 @@
     const url = [...found.keys()][0] || window.__ocsAudioSrc;
     if (!url) {
       alert(
-        '找不到音頻網址。\n\n可以試：\n1. 先按一下播放\n2. F12 → Network → 篩選 media，看有沒有 .mp3 請求\n3. 若在跨域 iframe，腳本讀不到（瀏覽器限制）'
+        '找不到音频網址。\n\n可以试：\n1. 先按一下播放\n2. F12 → Network → 篩選 media，看有沒有 .mp3 请求\n3. 若在跨域 iframe，腳本读不到（瀏覽器限制）'
       );
       return;
     }
     inject(url);
   }
 
-  /* ---------------- 排程與監聽 ---------------- */
+  /* ---------------- 排程与監聽 ---------------- */
 
   let timer = null;
   function schedule() {
@@ -511,7 +511,7 @@
 
   new MutationObserver(() => schedule()).observe(document.documentElement, { childList: true, subtree: true });
 
-  // 攔 Audio 建構與 play（播放器可能不把 src 寫進 DOM）
+  // 攔 Audio 建構与 play（播放器可能不把 src 寫進 DOM）
   const OA = window.Audio;
   window.Audio = function (src) {
     const a = new OA(src);
@@ -557,7 +557,7 @@
     log('v' + VERSION + ' 已啟動 · 平台：' + platform.name);
   });
 
-  // SPA 換頁／換題時保持運作
+  // SPA 換页／換题时保持運作
   setInterval(() => {
     document.querySelectorAll('[data-ocs-synth]').forEach((n) => n.remove());
     ensureTitleText();
