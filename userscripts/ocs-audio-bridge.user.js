@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OCS 音频桥接（多平台）
 // @namespace    https://thomaswan.uk/
-// @version      3.6.0
+// @version      3.7.0
 // @description  为 OCS 网课助手而写：把音频网址补进题目文字（听力题），并在「只有图片、没有文字」的题目补上占位文字，避免 OCS 报「题目为空」。
 // @author       Thomas Wan
 // @match        *://*.chaoxing.com/*
@@ -31,7 +31,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '3.6.0';
+  const VERSION = '3.7.0';
 
   /* ---------------- 平台定义 ---------------- */
 
@@ -110,7 +110,18 @@
   /* ---------- 智慧树纯图片题：强制往 <p> 塞字 ---------- */
   function forceStemText() {
     if (!/(^|\.)zhihuishu\.com$/i.test(location.hostname)) return;
-    document.querySelectorAll('.centent-pre pre.preStyle p').forEach((p) => {
+    // 纯图片题 / 纯图片填空题：题干、填空区、选项区都可能没有文字
+    const SELECTORS = [
+      '.centent-pre pre.preStyle p',
+      '.centent-pre p',
+      '.questionName p',
+      '.questionContent .fillAnswer',
+      '.questionContent .questiontextarea',
+      '.questionContent .subject_describe',
+      '.questionContent .preStyle'
+    ].join(',');
+
+    document.querySelectorAll(SELECTORS).forEach((p) => {
       if (p.getAttribute('data-ocs-forced')) return;
       if ((p.textContent || '').replace(/\s+/g, '').length > 1) return;
       const img = p.querySelector('img[src]');
@@ -124,8 +135,12 @@
         return src ? '选项 ' + letter + ' 图片 ' + src : txt ? '选项 ' + letter + ' ' + txt : '';
       }) : [];
 
-      // 最小改动：只塞「请看」两个字，OCS 就会正常读取并作答
-      p.appendChild(document.createTextNode('请看'));
+      // 最小改动：只塞一个符号，OCS 就会正常读取
+      if (p.tagName === 'TEXTAREA') {
+        p.value = '？';
+      } else {
+        p.appendChild(document.createTextNode('？'));
+      }
       p.setAttribute('data-ocs-forced', '1');
       console.log('[音频桥接] 已强制写入题干文字', img.src.slice(0, 80));
     });
