@@ -127,7 +127,7 @@
       // 最小改动：只塞「请看」两个字，OCS 就会正常读取并作答
       p.appendChild(document.createTextNode('请看'));
       p.setAttribute('data-ocs-forced', '1');
-      console.log('[音频桥接] 已强制写入题乾文字', img.src.slice(0, 80));
+      console.log('[音频桥接] 已强制写入题干文字', img.src.slice(0, 80));
     });
   }
 
