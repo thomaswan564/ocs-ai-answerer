@@ -107,7 +107,7 @@
 
   const MARK = 'data-ocs-audio';
 
-  /* ---------- 智慧樹純图片题：強制往 <p> 塞字 ---------- */
+  /* ---------- 智慧樹純图片题：强制往 <p> 塞字 ---------- */
   function forceStemText() {
     if (!/(^|\.)zhihuishu\.com$/i.test(location.hostname)) return;
     document.querySelectorAll('.centent-pre pre.preStyle p').forEach((p) => {
@@ -127,7 +127,7 @@
       // 最小改动：只塞「请看」两个字，OCS 就会正常读取并作答
       p.appendChild(document.createTextNode('请看'));
       p.setAttribute('data-ocs-forced', '1');
-      console.log('[音频桥接] 已強制寫入题乾文字', img.src.slice(0, 80));
+      console.log('[音频桥接] 已强制写入题乾文字', img.src.slice(0, 80));
     });
   }
 
