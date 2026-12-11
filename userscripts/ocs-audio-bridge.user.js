@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OCS 音频桥接（多平台）
 // @namespace    https://thomaswan.uk/
-// @version      3.9.0
+// @version      4.0.0
 // @description  为 OCS 网课助手而写：把音频网址补进题目文字（听力题），并在「只有图片、没有文字」的题目补上占位文字，避免 OCS 报「题目为空」。
 // @author       Thomas Wan
 // @match        *://*.chaoxing.com/*
@@ -31,7 +31,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '3.9.0';
+  const VERSION = '4.0.0';
 
   /* ---------------- 平台定义 ---------------- */
 
@@ -121,6 +121,19 @@
         host.setAttribute('data-ocs-forced', '1');
         console.log('[音频桥接] 已强制写入题干文字', host.className || host.tagName);
       });
+    });
+
+    // 选项里有图片时：把图片网址补进该选项文字，避免「只有文字」而选错
+    document.querySelectorAll('.questionContent .radio-view > li').forEach((li) => {
+      const stem = li.querySelector('.stem, .preStyle');
+      if (!stem || stem.getAttribute('data-ocs-opt-img')) return;
+      const img = stem.querySelector('img[src]');
+      if (!img) return;
+      if ((stem.textContent || '').replace(/\s+/g, '').length > 1) return; // 已有文字就跳过
+      const letter = (li.querySelector('.letterSort')?.textContent || '').trim().replace('.', '');
+      stem.appendChild(document.createTextNode(' 选项' + letter + '图片 ' + img.src));
+      stem.setAttribute('data-ocs-opt-img', '1');
+      console.log('[音频桥接] 选项补图片网址', letter);
     });
 
     // 纯图片填空题：填空区没有文字时也补一个符号
