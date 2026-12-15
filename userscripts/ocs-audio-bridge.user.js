@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OCS 音频桥接（多平台）
 // @namespace    https://thomaswan.uk/
-// @version      4.1.0
+// @version      4.3.0
 // @description  为 OCS 网课助手而写：把音频网址补进题目文字（听力题），并在「只有图片、没有文字」的题目补上占位文字，避免 OCS 报「题目为空」。
 // @author       Thomas Wan
 // @match        *://*.chaoxing.com/*
@@ -31,7 +31,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '4.1.0';
+  const VERSION = '4.3.0';
 
   /* ---------------- 平台定义 ---------------- */
 
@@ -40,7 +40,23 @@
       id: 'chaoxing',
       name: '超星／学习通',
       test: /(^|\.)(chaoxing\.com|xuexitong\.com)$/i,
-      selectors: ['.Zy_TItle .clearfix', '.Zy_TItle', '.TiMu .clearfix', '.TiMu', '.questionLi .mark_name', '.questionLi', '.mark_item']
+      selectors: [
+        '.Zy_TItle .clearfix',
+        '.Zy_TItle',
+        '.TiMu .clearfix',
+        '.TiMu',
+        '.questionLi .mark_name',
+        '.questionLi',
+        '.mark_item',
+        // 新版考试页
+        '.exam-question',
+        '.question-item',
+        '.topic-item',
+        '.mark_name',
+        '.question-title',
+        '.stem',
+        '.q_item'
+      ]
     },
     {
       id: 'icve',
@@ -239,7 +255,19 @@
       const t = el.textContent || '';
       return /_{3,}|（\s*）|\(\s*\)/.test(t) && t.length < 900;
     });
-    return cand.sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top)[0] || null;
+    const hit = cand.sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top)[0];
+    if (hit) return hit;
+
+    // 超星考试页兜底：题目容器 class 不一定认识，就用音频 iframe 的父容器
+    const audioFrame = document.querySelector('iframe[src*="audioplay"]');
+    if (audioFrame) {
+      let el = audioFrame.parentElement;
+      for (let i = 0; i < 4 && el && !((el.textContent || '').trim().length > 3); i++) el = el.parentElement;
+      if (el) return el;
+    }
+
+    // 最后兜底：页面主体（至少让文字进到 OCS 会读取的 DOM 里）
+    return document.querySelector('.questionLi, .question, .stem, #app, main, body') || document.body;
   }
 
   /* ---------------- 只有图片、没有文字 ---------------- */
