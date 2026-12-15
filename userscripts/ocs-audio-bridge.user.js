@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OCS 音频桥接（多平台）
 // @namespace    https://thomaswan.uk/
-// @version      4.4.0
+// @version      4.5.0
 // @description  为 OCS 网课助手而写：把音频网址补进题目文字（听力题），并在「只有图片、没有文字」的题目补上占位文字，避免 OCS 报「题目为空」。
 // @author       Thomas Wan
 // @match        *://*.chaoxing.com/*
@@ -31,7 +31,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '4.4.0';
+  const VERSION = '4.5.0';
 
   /* ---------------- 平台定义 ---------------- */
 
@@ -282,10 +282,17 @@
     return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden';
   }
 
+  /** 选项区域里的节点不要当题目容器（超星的 .stem 其实在选项里） */
+  function inOptionArea(el) {
+    return Boolean(
+      el.closest('.stem_answer, .radio-view, .optionUl, .answerList, .option-item, .choices, .subject_node .nodeLab, .questionOptions')
+    );
+  }
+
   function findTitleElement() {
     const selectors = platform.selectors.concat(CONFIG.extraSelectors);
     for (const sel of selectors) {
-      const nodes = [...document.querySelectorAll(sel)].filter(isVisible);
+      const nodes = [...document.querySelectorAll(sel)].filter(isVisible).filter((el) => !inOptionArea(el));
       if (nodes.length) {
         return nodes.sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top)[0];
       }
@@ -293,6 +300,7 @@
     // 文字特征兜底：找含底线／括号且长度合理的区块
     const cand = [...document.querySelectorAll('div, p, section')].filter((el) => {
       if (!isVisible(el)) return false;
+      if (inOptionArea(el)) return false;
       const t = el.textContent || '';
       return /_{3,}|（\s*）|\(\s*\)/.test(t) && t.length < 900;
     });
