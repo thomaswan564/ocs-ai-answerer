@@ -279,7 +279,9 @@ const AUDIO_MAX_BYTES = 8 * 1024 * 1024;
 function extractAudioUrls(text) {
 	const s = String(text || '');
 	const re = /https?:\/\/[^\s"'<>()]+?\.(?:mp3|wav|m4a|ogg|aac|flac|opus|webm)(?:\?[^\s"'<>()]*)?/gi;
-	const found = s.match(re) || [];
+	// 「音频 <url>」标记：不管有没有副档名都收（超星 status 链接可能没有 .mp3）
+	const marked = (s.match(/音[频頻]\s*(https?:\/\/[^\s"'<>]+)/gi) || []).map((m) => m.replace(/^音[频頻]\s*/i, ''));
+	const found = (s.match(re) || []).concat(marked);
 	const out = [];
 	for (const u of found) {
 		const clean = u.replace(/[.,;:]+$/, '');

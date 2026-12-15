@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OCS 音频桥接（多平台）
 // @namespace    https://thomaswan.uk/
-// @version      4.5.0
+// @version      4.6.0
 // @description  为 OCS 网课助手而写：把音频网址补进题目文字（听力题），并在「只有图片、没有文字」的题目补上占位文字，避免 OCS 报「题目为空」。
 // @author       Thomas Wan
 // @match        *://*.chaoxing.com/*
@@ -31,7 +31,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '4.5.0';
+  const VERSION = '4.6.0';
 
   /* ---------------- 平台定义 ---------------- */
 
@@ -475,7 +475,13 @@
   }
 
   function inject(url) {
-    let title = findTitleElement();
+    let title = null;
+    // 超星考试页：OCS 读的是 .Zy_TItle .clearfix，优先写这里
+    if (platform.id === 'chaoxing') {
+      const nodes = [...document.querySelectorAll('.Zy_TItle .clearfix, .Zy_TItle, .TiMu .Zy_TItle')].filter(isVisible);
+      if (nodes.length) title = nodes.sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top)[0];
+    }
+    if (!title) title = findTitleElement();
     title = textTarget(title);
     if (!title) {
       log('找不到题目容器');
