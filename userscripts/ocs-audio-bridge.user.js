@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OCS 音频桥接（多平台）
 // @namespace    https://thomaswan.uk/
-// @version      4.3.0
+// @version      4.4.0
 // @description  为 OCS 网课助手而写：把音频网址补进题目文字（听力题），并在「只有图片、没有文字」的题目补上占位文字，避免 OCS 报「题目为空」。
 // @author       Thomas Wan
 // @match        *://*.chaoxing.com/*
@@ -31,7 +31,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '4.3.0';
+  const VERSION = '4.4.0';
 
   /* ---------------- 平台定义 ---------------- */
 
@@ -212,6 +212,47 @@
       } catch {}
     });
   }
+
+  // 接收音频 iframe（audioplay.html）发来的直链
+  window.addEventListener('message', function (ev) {
+    var d = ev && ev.data;
+    if (!d || !d.__ocsAudio || !d.url) return;
+    addUrl(d.url, 'chaoxing-iframe');
+    console.log('[音频桥接] 收到 iframe 音频', String(d.url).slice(0, 100));
+    schedule();
+  });
+
+  /* ---------------- 超星 audioplay.html iframe ---------------- */
+
+  (function resolveChaoXingAudioFrame() {
+    if (!/audioplay\.html/i.test(location.pathname + location.search)) return;
+    function post(u) {
+      if (!u) return;
+      try { window.top.postMessage({ __ocsAudio: 1, url: u }, '*'); } catch (e) {}
+    }
+    function scanAudio() {
+      document.querySelectorAll('audio').forEach(function (a) {
+        if (a.currentSrc) post(a.currentSrc);
+        if (a.src) post(a.src);
+        a.querySelectorAll('source[src]').forEach(function (s) { post(s.src); });
+      });
+    }
+    scanAudio();
+    setInterval(scanAudio, 3000);
+
+    try {
+      var oid = new URL(location.href).searchParams.get('objectid');
+      if (oid) {
+        fetch('/ananas/status/' + encodeURIComponent(oid) + '?flag=normal&_dc=' + Date.now(), { credentials: 'include' })
+          .then(function (r) { return r.json(); })
+          .then(function (j) {
+            var m = JSON.stringify(j).match('https?://[^"\\s]+?\\.(?:mp3|m4a|wav|ogg)');
+            if (m) post(m[0]);
+          })
+          .catch(function () {});
+      }
+    } catch (e) {}
+  })();
 
   /* ---------------- 拦截网路请求 ---------------- */
 
