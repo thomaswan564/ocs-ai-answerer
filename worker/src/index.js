@@ -829,7 +829,9 @@ async function askVoting(settings, q) {
 		.slice(0, 5);
 	if (models.length < 2) return null;
 
-	const format = settings.answerFormat || 'letter';
+	// 選項含圖片時，文字比對容易失敗（OCS 只讀到文字），改用字母作答最穩
+	const optionsHaveImage = /https?:\/\/[^\s]+?\.(?:png|jpe?g|webp|gif)(?:\?|\s|$)/i.test(String(options || ''));
+	const format = optionsHaveImage ? 'letter' : settings.answerFormat || 'letter';
 	const settled = await Promise.allSettled(models.map((m) => runWorkersAI(settings, q, m)));
 	const votes = new Map();
 	settled.forEach((r, i) => {
