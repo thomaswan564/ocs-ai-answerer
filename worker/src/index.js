@@ -631,7 +631,7 @@ function cleanCompletionText(text) {
 		.join('#');
 }
 
-function buildMessages(settings, { title, type, options, force, images, transcript }) {
+function buildMessages(settings, { title, type, options, force, images, transcript, ocrText }) {
 	const { lines } = parseOptions(options);
 	const typeText = TYPE_TEXT[type] || '未知题型，按题目内容判断';
 	const optionsBlock = lines.length ? `\n${lines.join('\n')}` : '（无，填空题）';
@@ -673,6 +673,10 @@ function buildMessages(settings, { title, type, options, force, images, transcri
 
 	if (transcript) {
 		user += ['', '【听力题】以下是音频的自动转录内容，请根据它作答（可能有少量错字）：', transcript].join('\n');
+	}
+
+	if (ocrText) {
+		user += ['', '【圖片轉寫】以下是圖片內容的自動轉寫（公式為 LaTeX），請以此為準計算：', String(ocrText).slice(0, 2500)].join('\n');
 	}
 
 	const imgs = Array.isArray(images) ? images.filter(Boolean) : [];
@@ -762,13 +766,21 @@ function contentOf(res) {
 }
 
 /** 自由对话（不要求 JSON），用于生成提示词建议 */
-async function askRaw(settings, messages, { maxTokens = 700, temperature = 0.3 } = {}) {
+async function askRaw(settings, messages, { maxTokens = 700, temperature = 0.3, model } = {}) {
 	if (settings.provider === 'external' && settings.apiKey) {
 		const baseURL = String(settings.baseURL || 'https://api.deepseek.com').replace(/\/+$/, '');
+		const useModel = model || settings.extVisionModel || settings.extModel || 'deepseek-chat';
+		const modern = /^(gpt-5|gpt-6|o[1-9])/i.test(String(useModel));
+		const body = { model: useModel, messages };
+		if (modern) body.max_completion_tokens = maxTokens;
+		else {
+			body.temperature = temperature;
+			body.max_tokens = maxTokens;
+		}
 		const res = await fetch(`${baseURL}/chat/completions`, {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${settings.apiKey}` },
-			body: JSON.stringify({ model: settings.extModel || 'deepseek-chat', temperature, max_tokens: maxTokens, messages })
+			body: JSON.stringify(body)
 		});
 		const data = await res.json().catch(() => null);
 		if (!res.ok) throw new Error(`AI 接口 ${res.status}`);
@@ -876,11 +888,41 @@ async function askVoting(settings, q) {
 	};
 }
 
+/** 图片先做 OCR/转写（公式转 LaTeX），再交给主模型计算 */
+async function ocrImages(settings, q) {
+	if (!Array.isArray(q.images) || !q.images.length) return '';
+	const sys =
+		'你是 OCR 助手。把图片中的题目内容完整转写为文字/LaTeX：\n' +
+		'- 按 [图片1]、[图片2] 的顺序；\n' +
+		'- 公式用 LaTeX（含上下标、分式、根号、积分、极限、导数、矩阵）；\n' +
+		'- 函数图像请写出坐标轴、刻度、关键点坐标、曲线方程；\n' +
+		'- 只输出转写内容，不要解题，不要 JSON。';
+	const messages = [
+		{ role: 'system', content: sys },
+		{
+			role: 'user',
+			content: [{ type: 'text', text: '请转写以下图片内容。' }, ...q.images.map((url) => ({ type: 'image_url', image_url: { url } }))]
+		}
+	];
+	const text = await askRaw(settings, messages, { maxTokens: 1200, temperature: 0 });
+	return String(text || '').trim();
+}
+
 async function askAI(settings, q) {
 	const hasImages = Array.isArray(q.images) && q.images.length > 0;
 
 	// 控制台关掉「图片题」时，忽略图片，只按文字作答
 	if (hasImages && settings.visionEnabled === false) q = { ...q, images: [] };
+
+	// 图片先转写（公式→LaTeX、图像→关键点），再让主模型计算
+	if (Array.isArray(q.images) && q.images.length && settings.ocrFirst !== false) {
+		try {
+			const ocr = await ocrImages(settings, q);
+			if (ocr) q = { ...q, ocrText: ocr };
+		} catch (e) {
+			console.log('[ocr] failed', e && e.message);
+		}
+	}
 
 	const useExternal = settings.provider === 'external' && settings.apiKey;
 	if (useExternal) {

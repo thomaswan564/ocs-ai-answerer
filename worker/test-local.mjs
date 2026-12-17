@@ -471,7 +471,7 @@ console.log('17) 图片题');
 	});
 	await (await post('/search', { title: '图片题：快取测试', type: 'single', options: 'A. 甲\nB. 乙', images: [PNG] }, env4)).json();
 	await (await post('/search', { title: '图片题：快取测试', type: 'single', options: 'A. 甲\nB. 乙', images: [PNG] }, env4)).json();
-	check('图片题不读快取（呼叫 2 次）', calls === 2, 'calls=' + calls);
+	check('图片题不读快取（2 次请求 × OCR+作答 = 4 次）', calls === 4, 'calls=' + calls);
 }
 
 console.log('18) 图片网址补救（OCS 未开图片优化时）');
