@@ -781,12 +781,16 @@ async function runExternalAI(settings, q, opts = {}) {
 	if (!apiKey) throw new Error('未配置 API Key');
 	const baseURL = String(settings.baseURL || 'https://api.deepseek.com').replace(/\/+$/, '');
 	const maxTokens = Number(opts.maxTokens || settings.maxTokens || 512);
+	const modelName = opts.model || settings.extModel || 'deepseek-chat';
+	// 新版 OpenAI 模型（gpt-5 / gpt-6 / o 系列）要用 max_completion_tokens，且不接受 temperature
+	const modern = Boolean(opts.forceMaxCompletion) || /^(gpt-5|gpt-6|o[1-9])/i.test(String(modelName));
 	const body = {
-		model: opts.model || settings.extModel || 'deepseek-chat',
-		temperature: Number(settings.temperature ?? 0),
-		max_tokens: maxTokens,
+		model: modelName,
 		messages: buildMessages(settings, q)
 	};
+	if (modern) body.max_completion_tokens = maxTokens;
+	else body.max_tokens = maxTokens;
+	if (!modern && !opts.noTemp) body.temperature = Number(settings.temperature ?? 0);
 	if (settings.jsonMode) body.response_format = { type: 'json_object' };
 
 	const controller = new AbortController();
@@ -803,7 +807,17 @@ async function runExternalAI(settings, q, opts = {}) {
 		clearTimeout(timer);
 	}
 	const text = await res.text();
-	if (!res.ok) throw new Error(`AI 接口 ${res.status}：${text.slice(0, 200)}`);
+	if (!res.ok) {
+		const low = text.toLowerCase();
+		// 新舊模型參數不相容時自動改用另一組參數重試一次
+		if (!opts.paramRetry && low.includes('max_tokens')) {
+			return runExternalAI(settings, q, { ...opts, paramRetry: true, forceMaxCompletion: true });
+		}
+		if (!opts.paramRetry && low.includes('temperature')) {
+			return runExternalAI(settings, q, { ...opts, paramRetry: true, noTemp: true });
+		}
+		throw new Error(`AI 接口 ${res.status}：${text.slice(0, 200)}`);
+	}
 	let data;
 	try {
 		data = JSON.parse(text);
@@ -832,7 +846,7 @@ async function askVoting(settings, q) {
 	if (models.length < 2) return null;
 
 	// 選項含圖片時，文字比對容易失敗（OCS 只讀到文字），改用字母作答最穩
-	const optionsHaveImage = /https?:\/\/[^\s]+?\.(?:png|jpe?g|webp|gif)(?:\?|\s|$)/i.test(String(options || ''));
+	const optionsHaveImage = /https?:\/\/[^\s]+?\.(?:png|jpe?g|webp|gif)(?:\?|\s|$)/i.test(String(q.options || ''));
 	const format = optionsHaveImage ? 'letter' : settings.answerFormat || 'letter';
 	const settled = await Promise.allSettled(models.map((m) => runWorkersAI(settings, q, m)));
 	const votes = new Map();
